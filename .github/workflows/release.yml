@@ -1,0 +1,291 @@
+name: Release
+
+on:
+  push:
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) Testes unitarios. Roda no .slnf porque dotnet build da solucao completa
+  #    falha com MSB3644 (ref assemblies v3.5 ausentes no SDK).
+  # ---------------------------------------------------------------------------
+  test:
+    name: Testes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar
+        run: dotnet restore DriverUpdate.slnf
+
+      - name: Testar
+        run: dotnet test DriverUpdate.slnf -c Release --no-restore --logger "console;verbosity=normal"
+
+  # ---------------------------------------------------------------------------
+  # 2) Build dos quatro binarios. MSBuild.exe e obrigatorio: o projeto net35
+  #    (WPF 3.5) nao compila com dotnet build.
+  # ---------------------------------------------------------------------------
+  build:
+    name: Build ${{ matrix.edition }}-${{ matrix.arch }}
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: modern
+            project: src/DriverUpdate.App/DriverUpdate.App.csproj
+            arch: x86
+          - edition: modern
+            project: src/DriverUpdate.App/DriverUpdate.App.csproj
+            arch: x64
+          - edition: legacy
+            project: src/DriverUpdate.App.Net35/DriverUpdate.App.Net35.csproj
+            arch: x86
+          - edition: legacy
+            project: src/DriverUpdate.App.Net35/DriverUpdate.App.Net35.csproj
+            arch: x64
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Localizar MSBuild
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $msbuild = & $vswhere -latest -products * -requires Microsoft.Component.MSBuild `
+              -find MSBuild\**\Bin\MSBuild.exe | Select-Object -First 1
+          if (-not $msbuild) { throw "MSBuild.exe nao encontrado." }
+          Write-Host "MSBuild: $msbuild"
+          "MSBUILD_PATH=$msbuild" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      # ------------------------------------------------------------------
+      # modern (net48): projeto SDK-style. PlatformTarget governa a
+      # arquitetura; NAO usar /p:Platform=x64 porque o SDK infere um
+      # RuntimeIdentifier e a restauracao quebra com NETSDK1047.
+      # ------------------------------------------------------------------
+      - name: Build modern
+        if: matrix.edition == 'modern'
+        shell: pwsh
+        run: |
+          $out = "${{ github.workspace }}\_out\${{ matrix.edition }}\${{ matrix.arch }}"
+          & $env:MSBUILD_PATH '${{ matrix.project }}' `
+              /restore /t:Rebuild /v:m /nologo `
+              /p:Configuration=Release `
+              /p:PlatformTarget=${{ matrix.arch }} `
+              /p:OutputPath="$out\"
+          if ($LASTEXITCODE -ne 0) { throw "Build falhou (modern/${{ matrix.arch }})." }
+
+      # ------------------------------------------------------------------
+      # O projeto legado referencia o Core por HintPath fixo em
+      # bin\Release\net35\ (nao por ProjectReference, que exigiria o MSBuild
+      # do Visual Studio). Este passo produz esse artefato antes do build.
+      # ------------------------------------------------------------------
+      - name: Build Core (net35)
+        if: matrix.edition == 'legacy'
+        shell: pwsh
+        run: |
+          dotnet build src/DriverUpdate.Core/DriverUpdate.Core.csproj `
+              -c Release -f net35 --nologo
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao construir o Core net35." }
+          $dll = "src/DriverUpdate.Core/bin/Release/net35/DriverUpdate.Core.dll"
+          if (-not (Test-Path $dll)) { throw "Core net35 nao encontrado em $dll" }
+
+      # ------------------------------------------------------------------
+      # legacy (net35): projeto classico. Aqui Platform=x86|x64 e o que
+      # seleciona a arquitetura (nao ha inferencia de RID).
+      # ------------------------------------------------------------------
+      - name: Build legacy
+        if: matrix.edition == 'legacy'
+        shell: pwsh
+        run: |
+          $out = "${{ github.workspace }}\_out\${{ matrix.edition }}\${{ matrix.arch }}"
+          & $env:MSBUILD_PATH '${{ matrix.project }}' `
+              /t:Rebuild /v:m /nologo `
+              /p:Configuration=Release `
+              /p:Platform=${{ matrix.arch }} `
+              /p:OutputPath="$out\"
+          if ($LASTEXITCODE -ne 0) { throw "Build falhou (legacy/${{ matrix.arch }})." }
+
+      # ------------------------------------------------------------------
+      # Gate de arquitetura: garante que o binario gerado e mesmo o
+      # esperado. Sem isso, um build silenciosamente AnyCPU passaria.
+      # ------------------------------------------------------------------
+      # ------------------------------------------------------------------
+      # Gate de arquitetura com CorFlags.exe. NAO parsear o cabecalho PE
+      # manualmente: o offset de Flags do CLR header e facil de errar e ja
+      # produziu resultados falsos (ILONLY/32BITREQ invertidos).
+      # ------------------------------------------------------------------
+      - name: Verificar arquitetura
+        shell: pwsh
+        run: |
+          $exe = "_out/${{ matrix.edition }}/${{ matrix.arch }}/DriverUpdate.exe"
+          if (-not (Test-Path $exe)) { throw "Executavel nao gerado: $exe" }
+
+          $corflags = Get-ChildItem "${env:ProgramFiles(x86)}\Microsoft SDKs\Windows" `
+              -Recurse -Filter CorFlags.exe -ErrorAction SilentlyContinue |
+              Where-Object { $_.FullName -like '*NETFX*' } |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          if (-not $corflags) { throw "CorFlags.exe nao encontrado no runner." }
+
+          $out = & $corflags $exe | Out-String
+          Write-Host $out
+          $pe     = if ($out -match 'PE\s*:\s*(\S+)')      { $Matches[1] } else { throw "PE ilegivel" }
+          $req32  = if ($out -match '32BITREQ\s*:\s*(\d)') { [int]$Matches[1] } else { throw "32BITREQ ilegivel" }
+          $ver    = if ($out -match 'Version\s*:\s*(\S+)') { $Matches[1] } else { '?' }
+
+          $expectPe  = if ("${{ matrix.arch }}" -eq "x64") { "PE32+" } else { "PE32" }
+          $expectReq = if ("${{ matrix.arch }}" -eq "x64") { 0 } else { 1 }
+          $expectVer = if ("${{ matrix.edition }}" -eq "legacy") { "v2.0.50727" } else { "v4.0.30319" }
+
+          if ($pe -ne $expectPe)     { throw "PE $pe; esperado $expectPe" }
+          if ($req32 -ne $expectReq) { throw "32BITREQ=$req32; esperado $expectReq" }
+          if ($ver -ne $expectVer)   { throw "CLR $ver; esperado $expectVer" }
+          Write-Host "OK: $pe 32BITREQ=$req32 CLR=$ver"
+      - name: Limpar simbolos
+        shell: pwsh
+        run: |
+          Get-ChildItem "_out/${{ matrix.edition }}/${{ matrix.arch }}" -Filter *.pdb `
+              -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+          # app.log nunca deve ir para o release: e gerado em tempo de execucao.
+          Get-ChildItem "_out/${{ matrix.edition }}/${{ matrix.arch }}" -Filter app.log `
+              -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.edition }}-${{ matrix.arch }}
+          path: _out/${{ matrix.edition }}/${{ matrix.arch }}/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # 3) Empacotamento. Dois ZIPs, exatamente os nomes linkados em docs/index.html:
+  #      DriverUpdate-Legacy.zip  -> legacy\x86 e legacy\x64
+  #      DriverUpdate-Modern.zip  -> modern\x86 e modern\x64
+  # ---------------------------------------------------------------------------
+  package:
+    name: Empacotar
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: _dl
+
+      # O launcher procura <raiz>\legacy\x86|x64 e <raiz>\modern\x86|x64,
+      # com o .bat e o LEIA-ME na mesma raiz. Por isso o ZIP universal
+      # precisa conter AS DUAS edicoes lado a lado: assim ele nunca erra
+      # a escolha e nao existe "baixei o ZIP errado".
+      - name: Montar layout universal
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path _pkg/DriverUpdate | Out-Null
+          foreach ($edition in @("legacy","modern")) {
+            foreach ($arch in @("x86","x64")) {
+              $src = "_dl/$edition-$arch"
+              if (-not (Test-Path $src)) { throw "Artefato ausente: $edition-$arch" }
+              $dst = "_pkg/DriverUpdate/$edition/$arch"
+              New-Item -ItemType Directory -Force -Path $dst | Out-Null
+              Copy-Item "$src/*" -Destination $dst -Recurse -Force
+            }
+          }
+          Copy-Item "dist/Instalar-e-Executar.bat" "_pkg/DriverUpdate" -Force
+          Copy-Item "dist/LEIA-ME.txt" "_pkg/DriverUpdate" -Force
+          Get-ChildItem "_pkg/DriverUpdate" -Recurse -File | ForEach-Object {
+            Write-Host ("  " + $_.FullName.Substring($PWD.Path.Length + 1))
+          }
+
+      # Guarda-corpo: falha o build se o layout nao casar com o que o .bat espera.
+      - name: Validar layout
+        shell: pwsh
+        run: |
+          $root = "_pkg/DriverUpdate"
+          $need = @(
+            "Instalar-e-Executar.bat",
+            "LEIA-ME.txt",
+            "legacy/x86/DriverUpdate.exe", "legacy/x64/DriverUpdate.exe",
+            "modern/x86/DriverUpdate.exe", "modern/x64/DriverUpdate.exe"
+          )
+          $fail = $false
+          foreach ($n in $need) {
+            if (-not (Test-Path "$root/$n")) { Write-Host "  [FALTA] $n"; $fail = $true }
+          }
+          $pdb = Get-ChildItem $root -Recurse -Include *.pdb,app.log -File
+          if ($pdb) { Write-Host "  [FALTA LIMPAR] $($pdb.Count) arquivo(s) de depuracao/log"; $fail = $true }
+          if ($fail) { throw "Layout invalido para o launcher." }
+          Write-Host "  Layout OK."
+
+      - name: Compactar
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist_out | Out-Null
+          Compress-Archive -Path "_pkg/DriverUpdate" -DestinationPath "dist_out/DriverUpdate.zip" -Force
+          Get-ChildItem dist_out | Select-Object Name, @{n='MB';e={[math]::Round($_.Length/1MB,2)}} | Format-Table
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zip
+          path: dist_out/*.zip
+          if-no-files-found: error
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist_out/*.zip
+          generate_release_notes: true
+          body: |
+            ## Driver Update Tool
+
+            **Um unico download. Nada para instalar.** O launcher detecta a versao
+            do Windows, escolhe sozinho o binario correto e abre o app.
+
+            Funciona em Windows 7 **RTM** (sem Service Pack e sem nenhuma
+            atualizacao) ate Windows 11, tanto em x86 quanto x64.
+
+            ### Como usar
+
+            1. Baixe `DriverUpdate.zip` e **extraia a pasta inteira**
+               (nao execute de dentro do ZIP).
+            2. Clique com o botao direito em `Instalar-e-Executar.bat` e escolha
+               **Executar como administrador**
+               (ou de duplo clique e aceite o UAC).
+            3. Aguarde a analise e marque os drivers que deseja instalar.
+
+            Requer Administrador: e necessario para o `pnputil` instalar drivers.
+
+            ### O que tem dentro
+
+            | Pasta | Runtime | Quando e usada |
+            |---|---|---|
+            | `legacy\x86` | CLR 2.0 + WPF 3.5 (nativo do Windows) | Windows 7 sem SP1, ou sem .NET 4.8 |
+            | `legacy\x64` | idem | idem, em Windows x64 |
+            | `modern\x86` | .NET Framework 4.8 | Windows com .NET 4.8 instalado |
+            | `modern\x64` | idem | idem, em Windows x64 |
+
+            A edicao `legacy` usa TLS 1.2 proprio (BouncyCastle) porque o
+            Windows 7 RTM nao possui TLS 1.2 no sistema. Nada precisa ser
+            instalado ou atualizado para isso funcionar.
+
+            ---
+            Os drivers sao obtidos exclusivamente do Microsoft Update Catalog.
+            Projeto nao afiliado a Microsoft Corporation.

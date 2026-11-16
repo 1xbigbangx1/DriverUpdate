@@ -1,19 +1,57 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    Alvos duplos:
+      net48 -> Windows 7 SP1 / 8 / 8.1 / 10 / 11 (transporte HttpClient + Schannel, comportamento historico).
+      net35 -> Windows 7 RTM sem SP1 e sem nenhuma atualizacao (runtime inbox; transporte BouncyCastle
+               para obter TLS 1.2/1.3 sem depender do Schannel atualizado).
+
+    NU1902: advisories conhecidos do BouncyCastle 1.8.9 (CVE-2024-29857, CVE-2024-30171, CVE-2024-30172).
+    Nao existe versao corrigida (>= 2.3.1) com suporte a net35. Mitigacao aplicada no transporte:
+    apenas suites ECDHE sao ofertadas, o que inviabiliza o Marvin Attack (que explora RSA key exchange).
+    Ver README.md, secao "Seguranca do fallback TLS".
+  -->
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
-    <LangVersion>latest</LangVersion>
+    <TargetFrameworks>net48;net35</TargetFrameworks>
     <RootNamespace>DriverUpdate.Core</RootNamespace>
     <AssemblyName>DriverUpdate.Core</AssemblyName>
+    <NoWarn>$(NoWarn);NU1902</NoWarn>
+  </PropertyGroup>
+
+  <!-- C# 7.3 e o teto real do compilador disponivel para o alvo CLR2; mantemos a mesma base sintatica nos dois alvos. -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net35'">
+    <LangVersion>7.3</LangVersion>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' != 'net35'">
+    <LangVersion>latest</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="HtmlAgilityPack" Version="1.11.72" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" />
+    <!--
+      BouncyCastle 1.8.9 expoe um unico assembly sem subpasta de TFM, portanto e consumivel
+      tanto pelo net48 quanto pelo net35. Referenciar nos dois alvos mantem UM caminho de
+      fallback TLS so, testado identicamente no sistema que realmente precisa dele (Win7 RTM).
+    -->
+    <PackageReference Include="BouncyCastle" Version="1.8.9" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
+    <PackageReference Include="HtmlAgilityPack" Version="1.11.72" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net35'">
+    <PackageReference Include="HtmlAgilityPack" Version="1.4.9.5" />
+    <PackageReference Include="AsyncBridge" Version="0.3.1" />
   </ItemGroup>
 
   <ItemGroup>
     <Reference Include="System.Management" />
+    <Reference Include="System.Xml" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <Reference Include="System.Net.Http" />
   </ItemGroup>
 

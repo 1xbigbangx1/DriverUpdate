@@ -1,0 +1,302 @@
+<Window x:Class="DriverUpdate.App.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:converters="clr-namespace:DriverUpdate.App.Converters"
+        xmlns:viewmodels="clr-namespace:DriverUpdate.App.ViewModels"
+        Title="Driver Update Tool - Gerenciador &amp; Atualizador de Dispositivos"
+        Height="720" Width="1100"
+        MinHeight="550" MinWidth="900"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource BackgroundBrush}">
+
+    <!-- Variante WPF 3.5 (net35). O WPF 3.5 nao possui DataGrid; a tabela usa
+         ListView + GridView + GroupStyle. As larguras sao fixas porque
+         GridViewColumn.Width e do tipo Double (nao aceita "*"), e a coluna do
+         Hardware ID usa HorizontalContentAlignment="Stretch" no ListViewItem
+         para preencher o espaco restante da janela. -->
+
+    <Window.DataContext>
+        <viewmodels:MainViewModel/>
+    </Window.DataContext>
+
+    <Window.Resources>
+        <converters:StatusColorConverter x:Key="StatusColorConverter"/>
+        <converters:BooleanToVisibilityConverter x:Key="BoolToVis"/>
+        <converters:BooleanToVisibilityConverter x:Key="InvertBoolToVis" Invert="True"/>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/> <!-- Header e Ações -->
+            <RowDefinition Height="*"/>    <!-- ListView de Drivers com Agrupamento -->
+            <RowDefinition Height="Auto"/> <!-- Detalhes do Driver Selecionado -->
+            <RowDefinition Height="Auto"/> <!-- Status Bar -->
+        </Grid.RowDefinitions>
+
+        <!-- 1. HEADER E BARRA DE AÇÕES -->
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="16,12">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <!-- Título e Info do SO -->
+                <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
+                        <TextBlock Text="💻 Gerenciador &amp; Atualizador de Drivers" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
+                        <Border Background="#E1DFDD" CornerRadius="12" Padding="8,3" Margin="14,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding OSInfoDisplay, StringFormat='SO: {0}'}" FontSize="12" FontWeight="SemiBold" Foreground="#323130"/>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- Caixa de Pesquisa -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
+                        <TextBlock Text="Filtrar:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
+                        <TextBox Width="240" Padding="6,4" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+
+                <!-- Botões de Ação Global -->
+                <WrapPanel Grid.Row="1" Orientation="Horizontal">
+                    <Button Content="🔍 1. Escanear Drivers do PC" Command="{Binding ScanDriversCommand}" ToolTip="Reescanear dispositivos físicos e drivers instalados no computador"/>
+                    <Button Content="🌐 2. Verificar Atualizações no Catálogo" Command="{Binding CheckUpdatesCommand}" Style="{StaticResource SuccessButton}" Margin="6,0" ToolTip="Consulta o Microsoft Update Catalog para cada dispositivo de acordo com a versão e arquitetura do Windows"/>
+
+                    <!-- Botão de Atualização em Lote -->
+                    <Button Command="{Binding UpdateAllSelectedCommand}"
+                            Style="{StaticResource SuccessButton}"
+                            Visibility="{Binding HasSelectedUpdates, Converter={StaticResource BoolToVis}}"
+                            Margin="6,0"
+                            FontWeight="Bold">
+                        <Button.Content>
+                            <TextBlock Text="{Binding SelectedUpdatesCount, StringFormat='📥 Atualizar Selecionados ({0})'}"/>
+                        </Button.Content>
+                    </Button>
+
+                    <Button Content="📁 Instalar de Pasta Local (.inf)" Command="{Binding InstallFromFolderCommand}" Style="{StaticResource SecondaryButton}" Margin="6,0" ToolTip="Instalar arquivos .inf extraídos de um arquivo ZIP do DriverPack usando pnputil"/>
+                    <Button Content="⏹️ Cancelar" Command="{Binding CancelCommand}" Style="{StaticResource SecondaryButton}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="6,0"/>
+                </WrapPanel>
+            </Grid>
+        </Border>
+
+        <!-- 2. TABELA PRINCIPAL DE DRIVERS (LISTVIEW + GRIDVIEW, EQUIVALENTE AO DATAGRID) -->
+        <Border Grid.Row="1" Margin="12,8,12,6" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4">
+            <ListView x:Name="DriversList"
+                      ItemsSource="{Binding FilteredDrivers}"
+                      SelectedItem="{Binding SelectedDriver}"
+                      SelectionMode="Single"
+                      Background="White"
+                      BorderThickness="0"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+
+                <ListView.Resources>
+                    <Style TargetType="{x:Type GridViewColumnHeader}">
+                        <Setter Property="Background" Value="#F9F9F9"/>
+                        <Setter Property="FontWeight" Value="SemiBold"/>
+                        <Setter Property="Padding" Value="8,8"/>
+                        <Setter Property="BorderBrush" Value="#E5E5E5"/>
+                        <Setter Property="BorderThickness" Value="0,0,1,1"/>
+                        <Setter Property="Foreground" Value="#333333"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Left"/>
+                    </Style>
+
+                    <!-- Padding vertical + linha divisória horizontal (equivalente a
+                         GridLinesVisibility="Horizontal" do DataGrid) -->
+                    <Style TargetType="{x:Type ListViewItem}">
+                        <Setter Property="Padding" Value="0,4"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="VerticalContentAlignment" Value="Center"/>
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="{x:Type ListViewItem}">
+                                    <Border x:Name="RowBorder"
+                                            Background="{TemplateBinding Background}"
+                                            BorderBrush="#EEEEEE"
+                                            BorderThickness="0,0,0,1"
+                                            Padding="{TemplateBinding Padding}"
+                                            SnapsToDevicePixels="True">
+                                        <GridViewRowPresenter VerticalAlignment="Center"
+                                                              Columns="{TemplateBinding GridView.ColumnCollection}"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="RowBorder" Property="Background" Value="#F5F9FE"/>
+                                        </Trigger>
+                                        <Trigger Property="IsSelected" Value="True">
+                                            <Setter TargetName="RowBorder" Property="Background" Value="#DCEBFB"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListView.Resources>
+
+                <!-- AGRUPAMENTO ESTILO GERENCIADOR DE DISPOSITIVOS -->
+                <ListView.GroupStyle>
+                    <GroupStyle>
+                        <GroupStyle.ContainerStyle>
+                            <Style TargetType="{x:Type GroupItem}">
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="{x:Type GroupItem}">
+                                            <Expander IsExpanded="True"
+                                                      Background="#F5F7FA"
+                                                      BorderBrush="#E5E5E5"
+                                                      BorderThickness="0,0,0,1"
+                                                      Padding="4">
+                                                <Expander.Header>
+                                                    <StackPanel Orientation="Horizontal" Margin="4,2">
+                                                        <TextBlock Text="{Binding Name}" FontWeight="Bold" FontSize="13" Foreground="#2A2A2A"/>
+                                                        <TextBlock Text="{Binding ItemCount, StringFormat=' ({0})'}" Foreground="#666666" FontSize="12" VerticalAlignment="Center"/>
+                                                    </StackPanel>
+                                                </Expander.Header>
+                                                <ItemsPresenter Margin="16,0,0,0"/>
+                                            </Expander>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </GroupStyle.ContainerStyle>
+                    </GroupStyle>
+                </ListView.GroupStyle>
+
+                <ListView.View>
+                    <GridView>
+                        <!-- Coluna Checkbox para Seleção -->
+                        <GridViewColumn Width="45">
+                            <GridViewColumn.HeaderTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding DataContext.AllSelected, RelativeSource={RelativeSource AncestorType={x:Type ListView}}}"
+                                              ToolTip="Marcar/Desmarcar Todos os Disponíveis para Atualização"/>
+                                </DataTemplate>
+                            </GridViewColumn.HeaderTemplate>
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <CheckBox IsChecked="{Binding IsSelected, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEnabled="{Binding CanSelectForUpdate}"
+                                              HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"
+                                              ToolTip="Marcar para atualizar"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+
+                        <!-- Coluna Status no Catálogo -->
+                        <GridViewColumn Header="Status no Catálogo" Width="190">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding StatusDisplay}"
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               Foreground="{Binding Status, Converter={StaticResource StatusColorConverter}}"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+
+                        <!-- Nome do Dispositivo -->
+                        <GridViewColumn Header="Dispositivo" Width="260">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding CategoryIcon}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{Binding DeviceName}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+
+                        <!-- Fabricante -->
+                        <GridViewColumn Header="Fabricante" Width="150" DisplayMemberBinding="{Binding Manufacturer}"/>
+
+                        <!-- Versão Instalada -->
+                        <GridViewColumn Header="Versão Atual" Width="110" DisplayMemberBinding="{Binding DriverVersion}"/>
+
+                        <!-- Data do Driver (CellTemplate porque DisplayMemberBinding
+                             do WPF 3.5 nao aceita StringFormat) -->
+                        <GridViewColumn Header="Data Instalada" Width="100">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding DriverDate, StringFormat='dd/MM/yyyy'}" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+
+                        <!-- Hardware ID Principal (largura fixa; a ultima coluna
+                             estica via HorizontalContentAlignment no ListViewItem) -->
+                        <GridViewColumn Header="Hardware ID Principal" Width="240">
+                            <GridViewColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding PrimaryHardwareId}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </GridViewColumn.CellTemplate>
+                        </GridViewColumn>
+                    </GridView>
+                </ListView.View>
+            </ListView>
+        </Border>
+
+        <!-- 3. PAINEL DE DETALHES E AÇÕES DO DISPOSITIVO SELECIONADO -->
+        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="14,10" Margin="0,2,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Detalhes em Texto -->
+                <StackPanel Grid.Column="0" VerticalAlignment="Center">
+                    <TextBlock Text="Detalhes do Dispositivo Selecionado:" FontWeight="SemiBold" FontSize="13" Foreground="{StaticResource TextSecondaryBrush}"/>
+                    <TextBox Text="{Binding SelectedDriverDetails, Mode=OneWay}"
+                             IsReadOnly="True"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             TextWrapping="Wrap"
+                             MaxHeight="85"
+                             VerticalScrollBarVisibility="Auto"
+                             FontSize="12"
+                             Margin="0,4,0,0"
+                             Foreground="{StaticResource TextPrimaryBrush}"/>
+                </StackPanel>
+
+                <!-- Botões de Ação Específicos para o Dispositivo Selecionado -->
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                    <Button Content="📥 Instalar Esta Atualização"
+                            Command="{Binding DownloadAndInstallCommand}"
+                            Style="{StaticResource SuccessButton}"
+                            Visibility="{Binding SelectedDriver.HasUpdateAvailable, Converter={StaticResource BoolToVis}}"
+                            ToolTip="Baixa o pacote .cab oficial e instala silenciosamente usando pnputil"/>
+
+                    <Button Content="🔎 Checar no Catálogo"
+                            Command="{Binding CheckSingleDriverCommand}"
+                            Style="{StaticResource SecondaryButton}"
+                            ToolTip="Consulta o Microsoft Update Catalog apenas para este dispositivo selecionado"/>
+
+                    <Button Content="🌐 Abrir no DriverPack"
+                            Command="{Binding OpenDriverPackCommand}"
+                            Style="{StaticResource SecondaryButton}"
+                            ToolTip="Abre a página do DriverPack para este Hardware ID no navegador web padrão"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 4. BARRA DE STATUS INFERIOR -->
+        <Border Grid.Row="3" Background="#F8F8F8" BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,1,0,0" Padding="12,6">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="200"/>
+                </Grid.ColumnDefinitions>
+
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" VerticalAlignment="Center" FontSize="12" Foreground="{StaticResource TextSecondaryBrush}"/>
+
+                <ProgressBar Grid.Column="1"
+                             Height="14"
+                             Value="{Binding ProgressPercent}"
+                             IsIndeterminate="{Binding IsProgressIndeterminate}"
+                             Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

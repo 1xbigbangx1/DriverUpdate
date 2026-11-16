@@ -1,5 +1,6 @@
 using System;
 using System.Text.RegularExpressions;
+using DriverUpdate.Core.Compat;
 
 namespace DriverUpdate.Core.Helpers
 {
@@ -15,7 +16,7 @@ namespace DriverUpdate.Core.Helpers
         /// </summary>
         public static string ShortenToVenDev(string hardwareId)
         {
-            if (string.IsNullOrWhiteSpace(hardwareId)) return string.Empty;
+            if (CompatText.IsNullOrWhiteSpace(hardwareId)) return string.Empty;
 
             var matchPci = PciRegex.Match(hardwareId);
             if (matchPci.Success) return matchPci.Value;
@@ -34,7 +35,7 @@ namespace DriverUpdate.Core.Helpers
         /// </summary>
         public static string BuildDriverPackUrl(string hardwareId, string osTarget = "windows-10-x64")
         {
-            if (string.IsNullOrWhiteSpace(hardwareId)) return string.Empty;
+            if (CompatText.IsNullOrWhiteSpace(hardwareId)) return string.Empty;
             string encoded = Uri.EscapeDataString(hardwareId.Trim());
             return $"https://driverpack.io/en/hwids/{encoded}?os={osTarget}";
         }

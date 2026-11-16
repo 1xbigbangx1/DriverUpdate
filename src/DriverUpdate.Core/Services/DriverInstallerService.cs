@@ -1,10 +1,11 @@
 using System;
 using System.Diagnostics;
 using System.IO;
-using System.Net.Http;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using DriverUpdate.Core.Compat;
+using DriverUpdate.Core.Services.Http;
 
 namespace DriverUpdate.Core.Services
 {
@@ -18,7 +19,6 @@ namespace DriverUpdate.Core.Services
     public static class DriverInstallerService
     {
         private static readonly string TempBaseDir = Path.Combine(Path.GetTempPath(), "DriverUpdateApp");
-        private static readonly HttpClient DownloadClient = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
 
         public static Action<string> LogCallback { get; set; }
 
@@ -44,32 +44,26 @@ namespace DriverUpdate.Core.Services
             string targetPath = Path.Combine(TempBaseDir, fileName);
             Log($"Iniciando download do arquivo .cab: {url} -> {targetPath}");
 
-            using (var response = await DownloadClient.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
+            // O transporte grava em streaming direto no disco e reporta o percentual.
+            Action<int> report = null;
+            if (progress != null)
             {
-                response.EnsureSuccessStatusCode();
-                long? totalBytes = response.Content.Headers.ContentLength;
-
-                using (var stream = await response.Content.ReadAsStreamAsync())
-                using (var fileStream = new FileStream(targetPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    byte[] buffer = new byte[81920];
-                    long totalRead = 0;
-                    int bytesRead;
-
-                    while ((bytesRead = await stream.ReadAsync(buffer, 0, buffer.Length)) > 0)
-                    {
-                        await fileStream.WriteAsync(buffer, 0, bytesRead);
-                        totalRead += bytesRead;
-
-                        if (totalBytes.HasValue && totalBytes.Value > 0)
-                        {
-                            int pct = (int)((totalRead * 100) / totalBytes.Value);
-                            progress?.Report(pct);
-                        }
-                    }
-                    Log($"Download concluído com sucesso: {targetPath} ({totalRead} bytes salvos)");
-                }
+                report = pct => progress.Report(pct);
             }
+
+            try
+            {
+                await HttpTransportFactory.Shared.DownloadFileAsync(url, targetPath, report, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                Log($"ERRO no download do .cab: {ex.Message}");
+                throw;
+            }
+
+            long size = 0;
+            try { size = new FileInfo(targetPath).Length; } catch { }
+            Log($"Download concluído com sucesso: {targetPath} ({size} bytes salvos)");
 
             return targetPath;
         }
@@ -88,8 +82,8 @@ namespace DriverUpdate.Core.Services
 
             string args = $"\"{cabPath}\" -F:* \"{extractDir}\"";
             Log($"Extraindo arquivo CAB com expand.exe: {args}");
-            var (exitCode, output) = await RunProcessAsync("expand.exe", args);
-            Log($"expand.exe finalizou [exitCode={exitCode}]");
+            ProcessResult expandResult = await RunProcessAsync("expand.exe", args);
+            Log($"expand.exe finalizou [exitCode={expandResult.ExitCode}]");
 
             return extractDir;
         }
@@ -133,7 +127,9 @@ namespace DriverUpdate.Core.Services
                     : $"-i -a \"{inf}\"";
 
                 Log($"Executando: pnputil.exe {args}");
-                var (exitCode, output) = await RunProcessAsync("pnputil.exe", args);
+                ProcessResult pnpResult = await RunProcessAsync("pnputil.exe", args);
+                int exitCode = pnpResult.ExitCode;
+                string output = pnpResult.Output;
                 Log($"pnputil.exe [exitCode={exitCode}]:\r\n{output.Trim()}");
 
                 outputSummary.AppendLine($"[{Path.GetFileName(inf)}] (Código {exitCode})");
@@ -201,9 +197,9 @@ namespace DriverUpdate.Core.Services
         /// <summary>
         /// Executa um processo de forma assíncrona blindada contra deadlocks em pipes de StandardOutput/Error.
         /// </summary>
-        private static async Task<(int exitCode, string output)> RunProcessAsync(string exe, string args, int timeoutMs = 120000)
+        private static async Task<ProcessResult> RunProcessAsync(string exe, string args, int timeoutMs = 120000)
         {
-            return await Task.Run(() =>
+            return await CompatTask.Run(() =>
             {
                 var psi = new ProcessStartInfo
                 {
@@ -242,11 +238,13 @@ namespace DriverUpdate.Core.Services
                         outputWaitHandle.WaitOne(timeoutMs) &&
                         errorWaitHandle.WaitOne(timeoutMs))
                     {
-                        return (process.ExitCode, outputBuilder.ToString() + "\n" + errorBuilder.ToString());
+                        return new ProcessResult(
+                            process.ExitCode,
+                            outputBuilder.ToString() + "\n" + errorBuilder.ToString());
                     }
 
                     try { process.Kill(); } catch { }
-                    return (-1, "Timeout ao executar " + exe);
+                    return new ProcessResult(-1, "Timeout ao executar " + exe);
                 }
             });
         }

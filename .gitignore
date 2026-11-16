@@ -361,3 +361,22 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+
+# ==============================================================================
+# Artefatos de build desta solucao
+#
+# Os binarios publicados sao gerados pelo workflow (.github/workflows/release.yml)
+# e anexados ao GitHub Release. Versionar .exe/.dll de ~3 MB por commit poluiria o
+# historico e criaria risco de divergencia entre o codigo e o binario commitado.
+#
+# O que permanece versionado em dist/: apenas os arquivos de texto que o usuario
+# final recebe (launcher e LEIA-ME), porque o workflow os copia para o pacote.
+# ==============================================================================
+dist/legacy/
+dist/modern/
+dist_out/
+
+# Pasta temporaria usada nas simulacoes locais do pipeline
+_out/
+_pkg/
+_zip/

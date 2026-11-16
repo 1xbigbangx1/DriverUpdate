@@ -2,13 +2,13 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
-using System.Net;
-using System.Net.Http;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using DriverUpdate.Core.Compat;
 using DriverUpdate.Core.Helpers;
 using DriverUpdate.Core.Models;
+using DriverUpdate.Core.Services.Http;
 using HtmlAgilityPack;
 
 namespace DriverUpdate.Core.Services
@@ -22,7 +22,6 @@ namespace DriverUpdate.Core.Services
 
     public class MsCatalogService
     {
-        private static readonly HttpClient HttpClient;
         private static readonly Regex UpdateIdRegex = new Regex(@"([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})", RegexOptions.IgnoreCase);
         private static readonly Regex CabUrlRegex = new Regex(@"https?://[a-zA-Z0-9\.\-]*windowsupdate\.com/[^'""\s<>]+\.cab", RegexOptions.IgnoreCase);
 
@@ -39,26 +38,13 @@ namespace DriverUpdate.Core.Services
         public static event Action<int> OnThrottleCooldown;
         public static event Action<int> OnThrottleTick;
 
-        static MsCatalogService()
+        /// <summary>
+        /// Transporte ativo (Schannel ou fallback gerenciado). Resolvido uma unica vez e
+        /// compartilhado, porque a criacao envolve uma sonda de handshake TLS.
+        /// </summary>
+        private static IHttpTransport Transport
         {
-            try
-            {
-                ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-                ServicePointManager.DefaultConnectionLimit = 20;
-            }
-            catch { }
-
-            var handler = new HttpClientHandler
-            {
-                AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
-                UseCookies = false
-            };
-
-            HttpClient = new HttpClient(handler);
-            HttpClient.Timeout = TimeSpan.FromSeconds(45);
-            HttpClient.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36");
-            HttpClient.DefaultRequestHeaders.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
-            HttpClient.DefaultRequestHeaders.AcceptLanguage.ParseAdd("pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7");
+            get { return HttpTransportFactory.Shared; }
         }
 
         /// <summary>
@@ -69,7 +55,7 @@ namespace DriverUpdate.Core.Services
         {
             var queryResult = new CatalogQueryResult();
             string shortHwid = HardwareIdHelper.ShortenToVenDev(hardwareId);
-            if (string.IsNullOrWhiteSpace(shortHwid))
+            if (CompatText.IsNullOrWhiteSpace(shortHwid))
             {
                 queryResult.Success = true;
                 return queryResult;
@@ -84,7 +70,7 @@ namespace DriverUpdate.Core.Services
             string url = $"https://www.catalog.update.microsoft.com/Search.aspx?q={Uri.EscapeDataString(shortHwid)}";
 
             // 2. Fila sequencial controlada para proteger a conexão contra bloqueio de taxa do WAF da Microsoft
-            await QueryThrottleLock.WaitAsync();
+            await CompatTask.WaitAsync(QueryThrottleLock);
             try
             {
                 // Double-checked locking após obter a trava
@@ -106,32 +92,32 @@ namespace DriverUpdate.Core.Services
                         int secsLeft = (int)Math.Ceiling(remaining.TotalSeconds);
                         if (secsLeft <= 0) break;
                         OnThrottleTick?.Invoke(secsLeft);
-                        await Task.Delay(1000);
+                        await CompatTask.Delay(1000);
                     }
 
                     // Pacing mínimo de cortesia entre requisições reais
                     var elapsed = DateTime.UtcNow - _lastRequestTime;
                     if (elapsed < MinimumPacingInterval)
                     {
-                        await Task.Delay(MinimumPacingInterval - elapsed);
+                        await CompatTask.Delay(MinimumPacingInterval - elapsed);
                     }
 
                     try
                     {
                         _lastRequestTime = DateTime.UtcNow;
 
-                        // Usa ConnectionClose = true para fechar graciosamente o socket e NUNCA reutilizar conexões TCP
-                        // 'mortas' ou congeladas pelo servidor após pausas longas ou resfriamento de 70s
-                        string html;
-                        using (var request = new HttpRequestMessage(HttpMethod.Get, url))
+                        // Conexao sempre fechada (Connection: close) para nao reutilizar sockets TCP
+                        // 'mortos' ou congelados pelo servidor apos pausas longas ou resfriamento de 70s
+                        HttpResult result = await Transport.GetStringAsync(url, CancellationToken.None);
+                        if (!result.IsSuccess)
                         {
-                            request.Headers.ConnectionClose = true;
-                            using (var response = await HttpClient.SendAsync(request))
-                            {
-                                response.EnsureSuccessStatusCode();
-                                html = await response.Content.ReadAsStringAsync();
-                            }
+                            throw new InvalidOperationException(string.Format(
+                                CultureInfo.InvariantCulture,
+                                "Catalogo respondeu HTTP {0}",
+                                result.StatusCode));
                         }
+
+                        string html = result.Body ?? string.Empty;
 
                         bool hasMatchesTable = html.IndexOf("updateMatches", StringComparison.OrdinalIgnoreCase) >= 0;
                         bool hasNoResultsSpan = html.IndexOf("noResultText", StringComparison.OrdinalIgnoreCase) >= 0;
@@ -154,23 +140,26 @@ namespace DriverUpdate.Core.Services
                         QueryCache[shortHwid] = queryResult;
                         return queryResult;
                     }
-                    catch (TaskCanceledException)
+                    catch (OperationCanceledException)
                     {
                         lastError = "Timeout na conexão com o Catálogo da Microsoft";
                     }
-                    catch (HttpRequestException ex)
-                    {
-                        lastError = $"Erro de rede: {ex.Message}";
-                    }
                     catch (Exception ex)
                     {
-                        lastError = ex.Message;
+                        lastError = $"Erro de rede: {ex.Message}";
+
+                        // Falha de handshake TLS no transporte nativo: troca para o fallback
+                        // gerenciado e tenta de novo imediatamente (o loop externo repete).
+                        if (IsTlsFailure(ex) && !HttpTransportFactory.IsUsingManagedFallback)
+                        {
+                            HttpTransportFactory.ForceManagedFallback("Falha de TLS em SearchDriversAsync: " + ex.Message);
+                        }
                     }
 
                     if (attempt < maxAttempts)
                     {
                         // Pausa breve antes do próximo loop (que entrará no cooldown se tiver sido ativado)
-                        await Task.Delay(1500);
+                        await CompatTask.Delay(1500);
                     }
                 }
 
@@ -219,7 +208,7 @@ namespace DriverUpdate.Core.Services
                 if (!OSInfoHelper.IsCompatibleWithCurrentOS(products))
                     continue;
 
-                if (string.IsNullOrWhiteSpace(version) || version.Equals("n/a", StringComparison.OrdinalIgnoreCase))
+                if (CompatText.IsNullOrWhiteSpace(version) || version.Equals("n/a", StringComparison.OrdinalIgnoreCase))
                 {
                     version = ExtractVersionFromTitle(title);
                 }
@@ -256,28 +245,29 @@ namespace DriverUpdate.Core.Services
         /// </summary>
         public async Task<string> ResolveDownloadUrlAsync(string updateId)
         {
-            if (string.IsNullOrWhiteSpace(updateId)) return null;
+            if (CompatText.IsNullOrWhiteSpace(updateId)) return null;
 
             string dialogUrl = "https://www.catalog.update.microsoft.com/DownloadDialog.aspx";
-            var postData = new FormUrlEncodedContent(new[]
-            {
-                new KeyValuePair<string, string>("updateIDs", $"[{{\"size\":0,\"languages\":\"\",\"uidInfo\":\"{updateId}\",\"updateID\":\"{updateId}\"}}]"),
-                new KeyValuePair<string, string>("updateIDsChanged", updateId)
-            });
+            string updateIdsJson = string.Format(
+                CultureInfo.InvariantCulture,
+                "[{{\"size\":0,\"languages\":\"\",\"uidInfo\":\"{0}\",\"updateID\":\"{0}\"}}]",
+                updateId);
+
+            string formBody =
+                "updateIDs=" + Uri.EscapeDataString(updateIdsJson) +
+                "&updateIDsChanged=" + Uri.EscapeDataString(updateId);
 
             try
             {
-                string responseHtml;
-                using (var request = new HttpRequestMessage(HttpMethod.Post, dialogUrl))
+                HttpResult result = await Transport.PostFormAsync(dialogUrl, formBody, CancellationToken.None);
+                if (!result.IsSuccess)
                 {
-                    request.Content = postData;
-                    request.Headers.ConnectionClose = true;
-                    using (var response = await HttpClient.SendAsync(request))
-                    {
-                        response.EnsureSuccessStatusCode();
-                        responseHtml = await response.Content.ReadAsStringAsync();
-                    }
+                    System.Diagnostics.Debug.WriteLine(
+                        $"DownloadDialog respondeu HTTP {result.StatusCode} para {updateId}");
+                    return null;
                 }
+
+                string responseHtml = result.Body ?? string.Empty;
 
                 var match = CabUrlRegex.Match(responseHtml);
                 if (match.Success)
@@ -295,14 +285,46 @@ namespace DriverUpdate.Core.Services
             catch (Exception ex)
             {
                 System.Diagnostics.Debug.WriteLine($"Erro ao resolver URL de download para {updateId}: {ex.Message}");
+
+                if (IsTlsFailure(ex) && !HttpTransportFactory.IsUsingManagedFallback)
+                {
+                    HttpTransportFactory.ForceManagedFallback("Falha de TLS em ResolveDownloadUrlAsync: " + ex.Message);
+                }
             }
 
             return null;
         }
 
+        /// <summary>
+        /// Identifica falhas de handshake/certificado, que justificam trocar o transporte
+        /// nativo pelo fallback gerenciado. Timeouts e erros de DNS nao entram aqui.
+        /// </summary>
+        private static bool IsTlsFailure(Exception ex)
+        {
+            for (Exception current = ex; current != null; current = current.InnerException)
+            {
+                string typeName = current.GetType().FullName ?? string.Empty;
+                if (typeName.IndexOf("AuthenticationException", StringComparison.Ordinal) >= 0)
+                {
+                    return true;
+                }
+
+                string message = current.Message ?? string.Empty;
+                if (message.IndexOf("SSL", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    message.IndexOf("TLS", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    message.IndexOf("certificate", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    message.IndexOf("confiavel", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private static DateTime? ParseCatalogDate(string dateStr)
         {
-            if (string.IsNullOrWhiteSpace(dateStr)) return null;
+            if (CompatText.IsNullOrWhiteSpace(dateStr)) return null;
 
             string[] formats = new[]
             {
@@ -336,7 +358,7 @@ namespace DriverUpdate.Core.Services
 
         private static string ExtractVersionFromTitle(string title)
         {
-            if (string.IsNullOrWhiteSpace(title)) return "n/a";
+            if (CompatText.IsNullOrWhiteSpace(title)) return "n/a";
 
             var parts = title.Split(new[] { " - " }, StringSplitOptions.RemoveEmptyEntries);
             for (int i = parts.Length - 1; i >= 0; i--)

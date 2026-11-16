@@ -5,6 +5,7 @@ using System.Linq;
 using System.Management;
 using System.Threading.Tasks;
 using DriverUpdate.Core.Models;
+using DriverUpdate.Core.Compat;
 
 namespace DriverUpdate.Core.Services
 {
@@ -12,7 +13,7 @@ namespace DriverUpdate.Core.Services
     {
         public static async Task<List<InstalledDriver>> GetInstalledDriversAsync()
         {
-            return await Task.Run(() =>
+            return await CompatTask.Run(() =>
             {
                 var list = new List<InstalledDriver>();
 
@@ -38,17 +39,17 @@ namespace DriverUpdate.Core.Services
                                 }
                                 else if (rawHwid is string str)
                                 {
-                                    if (string.IsNullOrWhiteSpace(str)) continue;
+                                    if (CompatText.IsNullOrWhiteSpace(str)) continue;
                                     hwids = new[] { str.Trim() };
                                 }
                                 else
                                 {
                                     string strVal = rawHwid.ToString();
-                                    if (string.IsNullOrWhiteSpace(strVal)) continue;
+                                    if (CompatText.IsNullOrWhiteSpace(strVal)) continue;
                                     hwids = new[] { strVal.Trim() };
                                 }
 
-                                if (hwids.Length == 0 || string.IsNullOrWhiteSpace(hwids[0])) continue;
+                                if (hwids.Length == 0 || CompatText.IsNullOrWhiteSpace(hwids[0])) continue;
 
                                 string firstHwid = hwids[0];
 
@@ -114,9 +115,9 @@ namespace DriverUpdate.Core.Services
         /// </summary>
         public static async Task RefreshInstalledDriverInfoAsync(InstalledDriver driver)
         {
-            if (driver == null || string.IsNullOrWhiteSpace(driver.DeviceId)) return;
+            if (driver == null || CompatText.IsNullOrWhiteSpace(driver.DeviceId)) return;
 
-            await Task.Run(() =>
+            await CompatTask.Run(() =>
             {
                 try
                 {
@@ -160,7 +161,7 @@ namespace DriverUpdate.Core.Services
 
         private static DateTime? ParseWmiDate(string wmiDate)
         {
-            if (string.IsNullOrWhiteSpace(wmiDate) || wmiDate.Length < 8) return null;
+            if (CompatText.IsNullOrWhiteSpace(wmiDate) || wmiDate.Length < 8) return null;
 
             try
             {

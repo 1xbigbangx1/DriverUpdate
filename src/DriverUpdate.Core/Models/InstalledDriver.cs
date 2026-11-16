@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
 using DriverUpdate.Core.Helpers;
+using DriverUpdate.Core.Compat;
 
 namespace DriverUpdate.Core.Models
 {
@@ -154,7 +155,7 @@ namespace DriverUpdate.Core.Models
                         return "✅ Atualizado";
                     case DriverStatus.UpdateAvailable:
                         string ver = AvailableUpdate?.Version;
-                        bool hasVer = !string.IsNullOrWhiteSpace(ver) && !ver.Equals("n/a", StringComparison.OrdinalIgnoreCase);
+                        bool hasVer = !CompatText.IsNullOrWhiteSpace(ver) && !ver.Equals("n/a", StringComparison.OrdinalIgnoreCase);
                         string dateStr = AvailableUpdate?.Date.HasValue == true ? AvailableUpdate.Date.Value.ToString("dd/MM/yyyy") : "";
 
                         if (hasVer && !string.IsNullOrEmpty(dateStr))
@@ -205,7 +206,7 @@ namespace DriverUpdate.Core.Models
 
         public static string GetFriendlyCategoryName(string rawClass)
         {
-            if (string.IsNullOrWhiteSpace(rawClass)) return "Outros dispositivos";
+            if (CompatText.IsNullOrWhiteSpace(rawClass)) return "Outros dispositivos";
 
             switch (rawClass.ToUpperInvariant())
             {
@@ -265,7 +266,7 @@ namespace DriverUpdate.Core.Models
 
         public static string GetCategoryIcon(string rawClass)
         {
-            if (string.IsNullOrWhiteSpace(rawClass)) return "📦";
+            if (CompatText.IsNullOrWhiteSpace(rawClass)) return "📦";
 
             switch (rawClass.ToUpperInvariant())
             {

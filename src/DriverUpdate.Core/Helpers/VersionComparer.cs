@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Text.RegularExpressions;
+using DriverUpdate.Core.Compat;
 
 namespace DriverUpdate.Core.Helpers
 {
@@ -45,7 +46,7 @@ namespace DriverUpdate.Core.Helpers
             {
                 if (currVer[0] == 10 && currVer[1] == 0 &&
                     candVer[0] == 6 && candVer[1] <= 3 &&
-                    (string.IsNullOrWhiteSpace(candidateCompany) || candidateCompany.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0))
+                    (CompatText.IsNullOrWhiteSpace(candidateCompany) || candidateCompany.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0))
                 {
                     return false;
                 }
@@ -58,7 +59,7 @@ namespace DriverUpdate.Core.Helpers
             {
                 isGenericWindowsDriver = true;
             }
-            else if (!string.IsNullOrWhiteSpace(currentManufacturer) &&
+            else if (!CompatText.IsNullOrWhiteSpace(currentManufacturer) &&
                      (currentManufacturer.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0 ||
                       currentManufacturer.IndexOf("Standard", StringComparison.OrdinalIgnoreCase) >= 0 ||
                       currentManufacturer.IndexOf("Padrão", StringComparison.OrdinalIgnoreCase) >= 0))
@@ -108,7 +109,7 @@ namespace DriverUpdate.Core.Helpers
 
         public static int[] TryParseDriverVersion(string versionStr)
         {
-            if (string.IsNullOrWhiteSpace(versionStr)) return null;
+            if (CompatText.IsNullOrWhiteSpace(versionStr)) return null;
 
             var match = VersionPattern.Match(versionStr);
             if (!match.Success) return null;

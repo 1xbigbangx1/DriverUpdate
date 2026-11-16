@@ -1,0 +1,10 @@
+{
+  "solution": {
+	"path": "DriverUpdate.sln",
+	"projects": [
+	  "src\\DriverUpdate.Core\\DriverUpdate.Core.csproj",
+	  "src\\DriverUpdate.App\\DriverUpdate.App.csproj",
+	  "tests\\DriverUpdate.Core.Tests\\DriverUpdate.Core.Tests.csproj"
+	]
+  }
+}

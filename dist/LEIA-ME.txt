@@ -1,0 +1,108 @@
+===============================================================================
+  DRIVER UPDATE TOOL
+  Atualizador de drivers via Microsoft Update Catalog
+  Windows 7 RTM ate Windows 11 - sem instalar framework
+===============================================================================
+
+1. INICIO RAPIDO
+-------------------------------------------------------------------------------
+Extraia TODO o conteudo do .zip para uma pasta (nao execute de dentro do .zip)
+e clique duas vezes em:
+
+	Instalar-e-Executar.bat
+
+O script detecta o seu Windows, escolhe a edicao correta e abre o aplicativo.
+Aceite o prompt do UAC (Administrador) - ele e obrigatorio para instalar drivers.
+
+
+2. QUAL EDICAO E QUAL?
+-------------------------------------------------------------------------------
+O pacote traz DUAS edicoes. Voce NAO precisa escolher manualmente:
+
+  legacy\   CLR 2.0 / WPF 3.0 - ja incluido no Windows 7, inclusive no RTM
+			sem Service Pack e sem nenhuma atualizacao.
+			Traz uma pilha TLS 1.2 propria, em codigo gerenciado, porque o
+			Windows 7 sem SP1+KB3140245 nao consegue falar TLS 1.2 nativamente
+			(e o Microsoft Update Catalog exige TLS 1.2).
+
+  modern\   .NET Framework 4.8 - nativo no Windows 10 e 11.
+			Usa a pilha TLS do proprio Windows (Schannel), entao e mais leve
+			e mais rapido. Excelente opcao de Windows 7 SP1 (com KB3140245)
+			em diante.
+
+Se quiser forcar uma edicao:
+
+	Instalar-e-Executar.bat legacy
+	Instalar-e-Executar.bat modern
+
+
+3. ARQUITETURA (x86 / x64)
+-------------------------------------------------------------------------------
+Cada pasta contem os dois binarios. O script le a variavel do sistema e executa
+o correto. Se o seu Windows for 32 bits, ele usa o x86; se for 64 bits, o x64.
+Ambos funcionam em qualquer edicao do Windows (Home, Pro, Enterprise).
+
+
+4. COMO USAR
+-------------------------------------------------------------------------------
+  a) O aplicativo abre com a lista de dispositivos ja carregada.
+  b) Clique em "Verificar atualizacoes" para consultar o Catalogo da Microsoft.
+	 - Isso demora. O app consulta em lotes de 10 dispositivos, com pausa
+	   preventiva de 20 segundos entre lotes, para nao ser bloqueado.
+	 - Dispositivos como nucleo de CPU, timer, DMA e botoes ACPI aparecem como
+	   "Nativo do Sistema (Kernel)": o Windows cuida deles, nao existe driver
+	   avulso no Catalogo. Sao pulados de proposito, sem gastar requisicao.
+  c) Os dispositivos com atualizacao disponivel mostram a versao nova e o
+	 tamanho do download.
+  d) Marque o que quiser e clique em "Instalar selecionados".
+	 O download vem de um servidor oficial da Microsoft e a instalacao usa o
+	 pnputil.exe do proprio Windows - o mesmo mecanismo do Gerenciador de
+	 Dispositivos.
+
+
+5. REQUISITOS
+-------------------------------------------------------------------------------
+  * Windows 7, 8, 8.1, 10 ou 11 (x86 ou x64)
+  * Conexao com a internet (o Catalogo e consultado online)
+  * Privilegios de Administrador
+  * Nada mais. Sem .NET extra, sem Visual C++, sem atualizacao de TLS.
+
+
+6. SE DER PROBLEMA
+-------------------------------------------------------------------------------
+  * O script diz "Nenhum executavel encontrado"
+	-> Voce executou de dentro do .zip. Extraia tudo primeiro.
+
+  * O Windows bloqueia o arquivo ("este aplicativo foi bloqueado")
+	-> Botao direito no arquivo .zip -> Propriedades -> Desbloquear,
+	   antes de extrair. Depois extraia novamente.
+
+  * O antivirus reclama
+	-> E um falso positivo esperado: o app pede elevacao e chama o pnputil.
+	   O codigo e aberto. Adicione uma excecao para a pasta.
+
+  * "Nao foi possivel conectar ao Catalogo"
+	-> Verifique proxy/firewall. E preciso liberar, na porta 443:
+		 *.microsoft.com
+		 *.windowsupdate.com
+	-> Em redes corporativas com inspecao TLS, o proxy pode rejeitar o
+	   certificado. Tente a edicao legacy (Instalar-e-Executar.bat legacy).
+
+  * Nada acontece depois do UAC
+	-> Aguarde: a janela pode levar alguns segundos para aparecer em maquinas
+	   lentas ou com disco mecanico.
+
+  * Quero ver o que aconteceu
+	-> Um arquivo app.log e gravado ao lado do executavel, com cada etapa:
+	   requisicao, download, extracao, pnputil e codigo de saida.
+
+
+7. AVISO IMPORTANTE
+-------------------------------------------------------------------------------
+Atualizar driver sempre envolve risco inerente, mesmo com pacotes assinados.
+Antes de uma sessao grande, crie um ponto de restauracao do sistema.
+
+Este projeto nao e afiliado, endossado ou patrocinado pela Microsoft
+Corporation. Os drivers sao obtidos exclusivamente de servidores oficiais da
+Microsoft. Use por sua conta e risco.
+===============================================================================

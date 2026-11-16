@@ -1,10 +1,27 @@
 using System;
+using DriverUpdate.Core.Compat;
 
 namespace DriverUpdate.Core.Helpers
 {
     public static class OSInfoHelper
     {
+#if NET35
+        // Environment.Is64BitOperatingSystem foi introduzido no .NET 4.0.
+        // No net35 a mesma informação vem do tamanho do ponteiro do processo
+        // ou da variável que o WOW64 publica para processos 32-bit em SO 64-bit.
+        public static string Architecture => Is64BitOperatingSystem ? "x64" : "x86";
+
+        private static bool Is64BitOperatingSystem
+        {
+            get
+            {
+                return IntPtr.Size == 8 ||
+                       !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432"));
+            }
+        }
+#else
         public static string Architecture => Environment.Is64BitOperatingSystem ? "x64" : "x86";
+#endif
 
         /// <summary>
         /// Identifica o nome amigável do Windows atual (ex: Windows 7, Windows 10, Windows 11).
@@ -42,7 +59,7 @@ namespace DriverUpdate.Core.Helpers
         /// </summary>
         public static bool IsCompatibleWithCurrentOS(string supportedProducts)
         {
-            if (string.IsNullOrWhiteSpace(supportedProducts)) return false;
+            if (CompatText.IsNullOrWhiteSpace(supportedProducts)) return false;
 
             string friendly = GetOSFriendlyName();
             string arch = Architecture;

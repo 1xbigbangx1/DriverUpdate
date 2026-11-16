@@ -11,6 +11,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Data;
 using System.Windows.Input;
+using DriverUpdate.Core.Compat;
 using DriverUpdate.Core.Helpers;
 using DriverUpdate.Core.Models;
 using DriverUpdate.Core.Services;
@@ -207,7 +208,7 @@ namespace DriverUpdate.App.ViewModels
 
         private bool FilterDriver(object obj)
         {
-            if (string.IsNullOrWhiteSpace(SearchText)) return true;
+            if (CompatText.IsNullOrWhiteSpace(SearchText)) return true;
             if (obj is InstalledDriver d)
             {
                 return (d.DeviceName?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
@@ -353,7 +354,7 @@ namespace DriverUpdate.App.ViewModels
                         StatusText = $"Re-tentando ({deviceRetry}/{maxDeviceRetries}): {driver.DeviceName}...";
                         try
                         {
-                            await Task.Delay(2000, token);
+                            await CompatTask.Delay(2000, token);
                         }
                         catch (OperationCanceledException)
                         {
@@ -393,7 +394,7 @@ namespace DriverUpdate.App.ViewModels
                         StatusText = $"Lote de 10 dispositivos concluído. Aguardando 20s para estabilização do Catálogo (restam {sec}s)...";
                         try
                         {
-                            await Task.Delay(1000, token);
+                            await CompatTask.Delay(1000, token);
                         }
                         catch (OperationCanceledException)
                         {
@@ -473,7 +474,7 @@ namespace DriverUpdate.App.ViewModels
         private async Task CheckDriverInternalAsync(InstalledDriver driver, bool forceRefresh = false)
         {
             string hwid = driver.PrimaryHardwareId;
-            if (string.IsNullOrWhiteSpace(hwid))
+            if (CompatText.IsNullOrWhiteSpace(hwid))
             {
                 driver.Status = DriverStatus.NotFound;
                 return;
@@ -586,7 +587,9 @@ namespace DriverUpdate.App.ViewModels
 
             var confirm = MessageBox.Show(
                 $"Deseja baixar e instalar as atualizações para {selectedList.Count} dispositivo(s) selecionado(s)?\n\n" +
-                string.Join("\n", selectedList.Select(d => $"• {d.DeviceName} -> v{d.AvailableUpdate.Version}")) + "\n\n" +
+                // ToArray(): o overload string.Join(string, IEnumerable<string>) só existe a partir do .NET 4;
+                // o alvo net35 (Windows 7 RTM) usa apenas string.Join(string, string[]).
+                string.Join("\n", selectedList.Select(d => $"• {d.DeviceName} -> v{d.AvailableUpdate.Version}").ToArray()) + "\n\n" +
                 "Os pacotes oficiais (.cab) serão baixados e instalados automaticamente. Deseja continuar?",
                 "Atualizar Drivers Selecionados",
                 MessageBoxButton.YesNo,
@@ -799,7 +802,7 @@ namespace DriverUpdate.App.ViewModels
 
         public void OpenDriverPackForSelected()
         {
-            if (SelectedDriver == null || string.IsNullOrWhiteSpace(SelectedDriver.PrimaryHardwareId)) return;
+            if (SelectedDriver == null || CompatText.IsNullOrWhiteSpace(SelectedDriver.PrimaryHardwareId)) return;
 
             try
             {

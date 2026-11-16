@@ -1,0 +1,176 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Camada de apresentacao para Windows 7 RTM (sem SP1 e sem nenhuma atualizacao).
+
+  Por que um projeto legado e nao SDK-style:
+	O alvo CLR2/WPF 3.5 so e compilavel pelo toolchain full-framework (Microsoft.WinFX.targets).
+	`dotnet build` falha com MC1000 ('IAddChildInternal') porque o SDK desktop carrega o
+	PresentationBuildTasks errado para v3.5. Build obrigatorio com MSBuild do Visual Studio
+	ou com %WINDIR%\Microsoft.NET\Framework[64]\v4.0.30319\MSBuild.exe.
+
+  Nao importar Microsoft.NETFramework.ReferenceAssemblies (pacote NuGet net35):
+	As reference assemblies do pacote trazem um WindowsBase.dll sem System.Windows.ISealable,
+	o que quebra o compilador de XAML. O toolchain resolve WindowsBase/PresentationFramework
+	das reference assemblies v3.0 do proprio sistema, que sao as compativeis.
+-->
+<Project ToolsVersion="15.0" DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+
+  <PropertyGroup>
+	<ProjectGuid>{3C6E1F2A-8B4D-4F0C-9E57-2A1D7B6C5E93}</ProjectGuid>
+	<ProjectTypeGuids>{60dc8134-eba5-43b8-bcc9-bb4bc16c2548};{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}</ProjectTypeGuids>
+	<OutputType>WinExe</OutputType>
+	<RootNamespace>DriverUpdate.App</RootNamespace>
+	<AssemblyName>DriverUpdate</AssemblyName>
+	<TargetFrameworkVersion>v3.5</TargetFrameworkVersion>
+	<FileAlignment>512</FileAlignment>
+	<ApplicationManifest>app.manifest</ApplicationManifest>
+	<AutoGenerateBindingRedirects>false</AutoGenerateBindingRedirects>
+	<!--
+	  LangVersion 10.0 (e nao 7.3) por um motivo especifico e medido: com C# <= 9 o Roslyn aplica
+	  a regra antiga de conversao de lambda e `Dispatcher.Invoke(() => { ... })` falha com
+	  CS1660 ('nao e possivel converter expressao lambda para o tipo Delegate'), porque o WPF 3.0
+	  expoe tanto Invoke(Delegate, object[]) quanto Invoke(Action). A partir de C# 10 a resolucao
+	  de sobrecarga escolhe Invoke(Action) e o mesmo arquivo compila igual nos dois alvos.
+	  Recursos de C# 8+ que dependem de tipos inexistentes em net35 continuam proibidos:
+	  nada de System.ValueTuple, records, init ou Index/Range neste alvo.
+	-->
+	<LangVersion>10.0</LangVersion>
+	<ErrorReport>prompt</ErrorReport>
+	<!--
+	  8012 = "Assembly referenciado destinado a um processador diferente". Surgiria apenas no
+	  build x86/x64, porque todas as reference assemblies v3.0 do sistema (WindowsBase,
+	  PresentationCore, PresentationFramework) sao PE I386 e nao existe variante AMD64 delas.
+	  Referenciar um assembly de referencia I386 a partir de um alvo x64 e o unico caminho
+	  possivel para WPF 3.5 neste toolchain e nao altera o codigo gerado: o executavel carrega
+	  as implementacoes JIT do GAC, que tambem sao MSIL/I386 e sofrem rebase pelo CLR.
+	-->
+	<NoWarn>$(NoWarn);8012</NoWarn>
+	<WarningLevel>4</WarningLevel>
+	<DebugType>pdbonly</DebugType>
+	<DebugSymbols>true</DebugSymbols>
+	<DefineConstants>TRACE;NET35</DefineConstants>
+	<CscToolExe>csc.exe</CscToolExe>
+	<UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+
+  <!--
+    Roslyn e obrigatorio: o csc.exe do framework e o v3.5 (C# 3) e nao aceita LangVersion 10.
+    Nao fixar caminho literal (ex.: ...\2022\Community\...): o MSBuild do runner do CI fica em
+    outra edicao do Visual Studio. $(MSBuildToolsPath)\Roslyn cobre VS 2019+ em qualquer edicao.
+  -->
+  <PropertyGroup Condition=" '$(CscToolPath)' == '' ">
+    <CscToolPath>$(MSBuildToolsPath)\Roslyn</CscToolPath>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <Configuration Condition=" '$(Configuration)' == '' ">Release</Configuration>
+    <Platform Condition=" '$(Platform)' == '' ">AnyCPU</Platform>
+    <OutputPath>bin\$(Configuration)\$(Platform)\</OutputPath>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Platform)' == 'x86' ">
+	<PlatformTarget>x86</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Platform)' == 'x64' ">
+	<PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Platform)' == 'AnyCPU' ">
+	<PlatformTarget>AnyCPU</PlatformTarget>
+  </PropertyGroup>
+
+  <PropertyGroup Condition=" '$(Configuration)' == 'Debug' ">
+	<Optimize>false</Optimize>
+  </PropertyGroup>
+  <PropertyGroup Condition=" '$(Configuration)' == 'Release' ">
+	<Optimize>true</Optimize>
+  </PropertyGroup>
+
+  <ItemGroup>
+	<Reference Include="System" />
+	<Reference Include="System.Core" />
+	<Reference Include="System.Data" />
+	<Reference Include="System.Drawing" />
+	<Reference Include="System.Management" />
+	<Reference Include="System.Windows.Forms" />
+	<Reference Include="System.Xml" />
+	<Reference Include="UIAutomationClient" />
+	<Reference Include="UIAutomationTypes" />
+	<Reference Include="WindowsBase" />
+	<Reference Include="PresentationCore" />
+	<Reference Include="PresentationFramework" />
+  </ItemGroup>
+
+  <!--
+	DriverUpdate.Core ja carrega as dependencias de runtime do alvo net35 (AsyncBridge,
+	System.Threading/TaskParallelLibrary, HtmlAgilityPack 1.4.9.5 e BouncyCastle 1.8.9).
+	Referenciamos o artefato compilado do Core em vez de ProjectReference porque
+	ProjectReference + SetTargetFramework depende do MSBuild do Visual Studio e quebraria
+	o build pelo MSBuild 4.0 do framework. Build do Core (net35) deve preceder este projeto.
+  -->
+  <ItemGroup>
+	<Reference Include="DriverUpdate.Core">
+	  <HintPath>..\DriverUpdate.Core\bin\Release\net35\DriverUpdate.Core.dll</HintPath>
+	  <Private>true</Private>
+	</Reference>
+	<Reference Include="AsyncBridge">
+	  <HintPath>..\DriverUpdate.Core\bin\Release\net35\AsyncBridge.dll</HintPath>
+	  <Private>true</Private>
+	</Reference>
+	<Reference Include="System.Threading">
+	  <HintPath>..\DriverUpdate.Core\bin\Release\net35\System.Threading.dll</HintPath>
+	  <Private>true</Private>
+	</Reference>
+	<Reference Include="HtmlAgilityPack">
+	  <HintPath>..\DriverUpdate.Core\bin\Release\net35\HtmlAgilityPack.dll</HintPath>
+	  <Private>true</Private>
+	</Reference>
+	<Reference Include="BouncyCastle.Crypto">
+	  <HintPath>..\DriverUpdate.Core\bin\Release\net35\BouncyCastle.Crypto.dll</HintPath>
+	  <Private>true</Private>
+	</Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+	<ApplicationDefinition Include="App.Net35.xaml">
+	  <Link>App.xaml</Link>
+	  <Generator>MSBuild:Compile</Generator>
+	  <SubType>Designer</SubType>
+	</ApplicationDefinition>
+	<Page Include="Views\MainWindow.Net35.xaml">
+	  <Link>Views\MainWindow.xaml</Link>
+	  <Generator>MSBuild:Compile</Generator>
+	  <SubType>Designer</SubType>
+	</Page>
+  </ItemGroup>
+
+  <ItemGroup>
+	<None Include="app.manifest" />
+  </ItemGroup>
+
+  <!--
+	O XAML net35 preserva o mesmo x:Class do projeto net48, portanto os code-behind e a
+	camada MVVM sao literalmente os mesmos arquivos (linkados), sem duplicacao de logica.
+  -->
+  <ItemGroup>
+	<Compile Include="..\DriverUpdate.App\App.xaml.cs">
+	  <Link>App.xaml.cs</Link>
+	  <DependentUpon>App.xaml</DependentUpon>
+	</Compile>
+	<Compile Include="..\DriverUpdate.App\Views\MainWindow.xaml.cs">
+	  <Link>Views\MainWindow.xaml.cs</Link>
+	  <DependentUpon>MainWindow.xaml</DependentUpon>
+	</Compile>
+	<Compile Include="..\DriverUpdate.App\ViewModels\MainViewModel.cs">
+	  <Link>ViewModels\MainViewModel.cs</Link>
+	</Compile>
+	<Compile Include="..\DriverUpdate.App\ViewModels\RelayCommand.cs">
+	  <Link>ViewModels\RelayCommand.cs</Link>
+	</Compile>
+	<Compile Include="..\DriverUpdate.App\Converters\StatusColorConverter.cs">
+	  <Link>Converters\StatusColorConverter.cs</Link>
+	</Compile>
+  </ItemGroup>
+
+  <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
+
+</Project>

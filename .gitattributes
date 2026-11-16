@@ -61,3 +61,16 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+###############################################################################
+# Arquivos entregues ao usuario final devem sempre sair em CRLF.
+#
+# O Notepad do Windows 7 nao interpreta LF puro (exibe o arquivo inteiro em uma
+# unica linha) e o cmd.exe do Windows 7 e sensivel a LF em launchers .bat que
+# usam goto/labels. Como o publico-alvo inclui Windows 7 RTM, o checkout e o
+# pacote gerado pelo CI precisam manter CRLF.
+###############################################################################
+*.bat       text eol=crlf
+*.cmd       text eol=crlf
+dist/*.txt  text eol=crlf
+
