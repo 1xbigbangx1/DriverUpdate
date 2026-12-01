@@ -48,33 +48,49 @@ namespace DriverUpdate.Core.Services
         }
 
         /// <summary>
-        /// Pesquisa no Microsoft Update Catalog pelo Hardware ID com cache de sessão,
-        /// controle de vazão anti-throttling e retries com backoff exponencial.
+        /// Pesquisa no Microsoft Update Catalog pelo Hardware ID (priorizando SUBSYS exato do OEM e caindo para VEN&amp;DEV se não houver resultados),
+        /// com cache de sessão, controle de vazão anti-throttling e retries.
         /// </summary>
-        public async Task<CatalogQueryResult> SearchDriversAsync(string hardwareId, bool forceRefresh = false)
+        public async Task<CatalogQueryResult> SearchDriversAsync(string hardwareId, bool forceRefresh = false, bool allowVenDevFallback = true)
         {
-            var queryResult = new CatalogQueryResult();
             string shortHwid = HardwareIdHelper.ShortenToVenDev(hardwareId);
             if (CompatText.IsNullOrWhiteSpace(shortHwid))
             {
-                queryResult.Success = true;
-                return queryResult;
+                return new CatalogQueryResult { Success = true };
             }
 
+            string subsysHwid = HardwareIdHelper.ShortenToSubsys(hardwareId);
+            if (!CompatText.IsNullOrWhiteSpace(subsysHwid) &&
+                !subsysHwid.Equals(shortHwid, StringComparison.OrdinalIgnoreCase))
+            {
+                var subsysResult = await SearchByExactQueryAsync(subsysHwid, forceRefresh);
+                if (!allowVenDevFallback || !subsysResult.Success || (subsysResult.Results != null && subsysResult.Results.Count > 0))
+                {
+                    return subsysResult;
+                }
+            }
+
+            return await SearchByExactQueryAsync(shortHwid, forceRefresh);
+        }
+
+        private async Task<CatalogQueryResult> SearchByExactQueryAsync(string queryHwid, bool forceRefresh)
+        {
+            var queryResult = new CatalogQueryResult();
+
             // 1. Verificação rápida em Cache (0ms e 0 tráfego de rede para dispositivos idênticos repetidos)
-            if (!forceRefresh && QueryCache.TryGetValue(shortHwid, out var cached) && cached != null && cached.Success)
+            if (!forceRefresh && QueryCache.TryGetValue(queryHwid, out var cached) && cached != null && cached.Success)
             {
                 return cached;
             }
 
-            string url = $"https://www.catalog.update.microsoft.com/Search.aspx?q={Uri.EscapeDataString(shortHwid)}";
+            string url = $"https://www.catalog.update.microsoft.com/Search.aspx?q={Uri.EscapeDataString(queryHwid)}";
 
             // 2. Fila sequencial controlada para proteger a conexão contra bloqueio de taxa do WAF da Microsoft
             await CompatTask.WaitAsync(QueryThrottleLock);
             try
             {
                 // Double-checked locking após obter a trava
-                if (!forceRefresh && QueryCache.TryGetValue(shortHwid, out var cachedInside) && cachedInside != null && cachedInside.Success)
+                if (!forceRefresh && QueryCache.TryGetValue(queryHwid, out var cachedInside) && cachedInside != null && cachedInside.Success)
                 {
                     return cachedInside;
                 }
@@ -137,7 +153,7 @@ namespace DriverUpdate.Core.Services
                         queryResult.Success = true;
 
                         // Salva no cache da sessão
-                        QueryCache[shortHwid] = queryResult;
+                        QueryCache[queryHwid] = queryResult;
                         return queryResult;
                     }
                     catch (OperationCanceledException)

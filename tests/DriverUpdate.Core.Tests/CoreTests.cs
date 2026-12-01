@@ -245,5 +245,15 @@ namespace DriverUpdate.Core.Tests
             Assert.IsTrue(url.EndsWith(".cab", StringComparison.OrdinalIgnoreCase), "URL deve apontar para um arquivo .cab");
             Assert.IsTrue(url.IndexOf("windowsupdate.com", StringComparison.OrdinalIgnoreCase) >= 0, "URL deve vir da CDN do Windows Update");
         }
+
+        [TestMethod]
+        public void HardwareIdHelper_ShortenToSubsys_ShouldPreserveOemSubsys()
+        {
+            string pci = @"PCI\VEN_1002&DEV_1638&SUBSYS_88091043&REV_C8";
+            Assert.AreEqual(@"PCI\VEN_1002&DEV_1638&SUBSYS_88091043", HardwareIdHelper.ShortenToSubsys(pci));
+
+            string hdaudio = @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_104387FB&REV_1004";
+            Assert.AreEqual(@"HDAUDIO\FUNC_01&VEN_10EC&DEV_0897&SUBSYS_104387FB", HardwareIdHelper.ShortenToSubsys(hdaudio));
+        }
     }
 }

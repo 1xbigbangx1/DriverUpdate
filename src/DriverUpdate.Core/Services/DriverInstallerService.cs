@@ -14,6 +14,8 @@ namespace DriverUpdate.Core.Services
         public bool Success { get; set; }
         public string Message { get; set; }
         public bool RebootRequired { get; set; }
+        public bool PackageAddedToStore { get; set; }
+        public bool DeviceUpdated { get; set; }
     }
 
     public static class DriverInstallerService
@@ -115,6 +117,8 @@ namespace DriverUpdate.Core.Services
 
             var outputSummary = new StringBuilder();
             bool anySuccess = false;
+            bool packageAdded = false;
+            bool deviceUpdated = false;
             bool rebootNeeded = false;
             bool isWindows10OrLater = Environment.OSVersion.Version.Major >= 10;
 
@@ -138,7 +142,15 @@ namespace DriverUpdate.Core.Services
                 // No pnputil, valida se houve sucesso real ou adição ao driverstore
                 bool hasSuccessKeywords = output.IndexOf("sucesso", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                          output.IndexOf("success", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                                         output.IndexOf("adicionado", StringComparison.OrdinalIgnoreCase) >= 0;
+                                         output.IndexOf("adicionado", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                         output.IndexOf("êxito", StringComparison.OrdinalIgnoreCase) >= 0;
+
+                // Detecta se o pnputil realmente aplicou o pacote a algum dispositivo
+                bool hasDeviceBindingKeywords = output.IndexOf("atualizado no dispositivo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                output.IndexOf("updated on device", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                output.IndexOf("instalado no dispositivo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                output.IndexOf("installed on device", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                                output.IndexOf("Driver package installed", StringComparison.OrdinalIgnoreCase) >= 0;
 
                 // Detecta erro explícito de acesso negado (falta de privilégio admin)
                 if (output.IndexOf("Acesso negado", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -147,9 +159,15 @@ namespace DriverUpdate.Core.Services
                     Log("ERRO CRÍTICO: pnputil falhou por falta de privilégios de Administrador (Acesso negado).");
                 }
 
-                if (exitCode == 0 || hasSuccessKeywords)
+                if (exitCode == 0 || exitCode == 3010 || hasSuccessKeywords)
                 {
                     anySuccess = true;
+                    packageAdded = true;
+                }
+
+                if (hasDeviceBindingKeywords || exitCode == 3010)
+                {
+                    deviceUpdated = true;
                 }
 
                 if (output.IndexOf("reiniciar", StringComparison.OrdinalIgnoreCase) >= 0 ||
@@ -158,15 +176,18 @@ namespace DriverUpdate.Core.Services
                     exitCode == 3010) // 3010 = ERROR_SUCCESS_REBOOT_REQUIRED
                 {
                     rebootNeeded = true;
+                    deviceUpdated = true;
                 }
             }
 
-            Log($"Instalação concluída. Resultado final: Success={anySuccess}, RebootRequired={rebootNeeded}");
+            Log($"Instalação concluída. Resultado final: Success={anySuccess}, PackageAdded={packageAdded}, DeviceUpdated={deviceUpdated}, RebootRequired={rebootNeeded}");
             return new InstallResult
             {
                 Success = anySuccess,
                 Message = outputSummary.ToString(),
-                RebootRequired = rebootNeeded
+                RebootRequired = rebootNeeded,
+                PackageAddedToStore = packageAdded,
+                DeviceUpdated = deviceUpdated
             };
         }
 

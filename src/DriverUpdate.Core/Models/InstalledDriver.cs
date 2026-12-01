@@ -18,6 +18,62 @@ namespace DriverUpdate.Core.Models
         private DateTime? _driverDate;
         private string _manufacturer = "Desconhecido";
         private string _infName = "";
+        private bool _isInstalling;
+        private int _installProgress;
+        private bool _isInstallIndeterminate;
+        private string _installPhaseText = "";
+
+        public bool IsInstalling
+        {
+            get => _isInstalling;
+            set
+            {
+                if (_isInstalling != value)
+                {
+                    _isInstalling = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public int InstallProgress
+        {
+            get => _installProgress;
+            set
+            {
+                if (_installProgress != value)
+                {
+                    _installProgress = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public bool IsInstallIndeterminate
+        {
+            get => _isInstallIndeterminate;
+            set
+            {
+                if (_isInstallIndeterminate != value)
+                {
+                    _isInstallIndeterminate = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
+
+        public string InstallPhaseText
+        {
+            get => _installPhaseText;
+            set
+            {
+                if (_installPhaseText != value)
+                {
+                    _installPhaseText = value;
+                    OnPropertyChanged();
+                }
+            }
+        }
 
         public string DeviceName { get; set; } = "Desconhecido";
 
@@ -78,6 +134,7 @@ namespace DriverUpdate.Core.Models
         public string DeviceClass { get; set; } = "";
         public string DeviceId { get; set; } = "";
         public bool IsSigned { get; set; }
+        public bool IsKernelHal { get; set; }
 
         public string PrimaryHardwareId => HardwareIds.FirstOrDefault() ?? "";
         public string ShortHardwareId => HardwareIdHelper.ShortenToVenDev(PrimaryHardwareId);

@@ -27,8 +27,14 @@ namespace DriverUpdate.App.ViewModels
         private int _progressPercent;
         private bool _isProgressIndeterminate;
         private string _searchText = "";
+        private bool _hideKernelDrivers = true;
+        private string _selectedStatusFilter = "Todos";
         private bool _allSelected = true;
         private CancellationTokenSource _cts;
+
+        public Dictionary<string, bool> CategoryExpandedStates { get; } = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        public event Action<string, bool> CategoryExpansionChanged;
+        public event Action<bool> AllCategoriesExpansionChanged;
 
         public ObservableCollection<InstalledDriver> Drivers { get; } = new ObservableCollection<InstalledDriver>();
         public ICollectionView FilteredDrivers { get; }
@@ -169,6 +175,44 @@ namespace DriverUpdate.App.ViewModels
             }
         }
 
+        public bool HideKernelDrivers
+        {
+            get => _hideKernelDrivers;
+            set
+            {
+                if (_hideKernelDrivers != value)
+                {
+                    _hideKernelDrivers = value;
+                    OnPropertyChanged();
+                    FilteredDrivers.Refresh();
+                }
+            }
+        }
+
+        public string[] StatusFilterOptions { get; } = new[]
+        {
+            "Todos",
+            "Com Atualização",
+            "Atualizados",
+            "Não Encontrados",
+            "Com Erro / Aviso",
+            "Não Verificados"
+        };
+
+        public string SelectedStatusFilter
+        {
+            get => _selectedStatusFilter;
+            set
+            {
+                if (_selectedStatusFilter != value && !string.IsNullOrEmpty(value))
+                {
+                    _selectedStatusFilter = value;
+                    OnPropertyChanged();
+                    FilteredDrivers.Refresh();
+                }
+            }
+        }
+
         // Comandos
         public ICommand ScanDriversCommand { get; }
         public ICommand CheckUpdatesCommand { get; }
@@ -178,6 +222,10 @@ namespace DriverUpdate.App.ViewModels
         public ICommand OpenDriverPackCommand { get; }
         public ICommand InstallFromFolderCommand { get; }
         public ICommand CancelCommand { get; }
+        public ICommand CollapseAllCategoriesCommand { get; }
+        public ICommand ExpandAllCategoriesCommand { get; }
+        public ICommand RefreshSingleDriverCommand { get; }
+        public ICommand CopyHardwareIdCommand { get; }
 
         public MainViewModel()
         {
@@ -195,6 +243,10 @@ namespace DriverUpdate.App.ViewModels
             OpenDriverPackCommand = new RelayCommand(OpenDriverPackForSelected, () => SelectedDriver != null && !string.IsNullOrEmpty(SelectedDriver.PrimaryHardwareId));
             InstallFromFolderCommand = new RelayCommand(async () => await InstallFromFolderAsync(), () => !IsBusy);
             CancelCommand = new RelayCommand(CancelCurrentOperation, () => IsBusy);
+            CollapseAllCategoriesCommand = new RelayCommand(() => SetAllCategoriesExpanded(false));
+            ExpandAllCategoriesCommand = new RelayCommand(() => SetAllCategoriesExpanded(true));
+            RefreshSingleDriverCommand = new RelayCommand(async () => await RefreshSingleDriverAsync(SelectedDriver), () => !IsBusy && SelectedDriver != null);
+            CopyHardwareIdCommand = new RelayCommand(CopySelectedHardwareId, () => SelectedDriver != null && !string.IsNullOrEmpty(SelectedDriver.PrimaryHardwareId));
 
             // Notifica o usuário na barra de status a cada segundo durante o cooldown global
             MsCatalogService.OnThrottleTick += seconds =>
@@ -206,17 +258,94 @@ namespace DriverUpdate.App.ViewModels
             };
         }
 
+        private void SetAllCategoriesExpanded(bool expanded)
+        {
+            foreach (var cat in Drivers.Select(d => d.CategoryName).Where(c => !string.IsNullOrEmpty(c)).Distinct())
+            {
+                CategoryExpandedStates[cat] = expanded;
+            }
+            AllCategoriesExpansionChanged?.Invoke(expanded);
+        }
+
+        public void SetCategoryExpandedState(string categoryName, bool isExpanded)
+        {
+            if (!string.IsNullOrEmpty(categoryName))
+            {
+                CategoryExpandedStates[categoryName] = isExpanded;
+            }
+        }
+
+        private void CopySelectedHardwareId()
+        {
+            if (SelectedDriver == null || string.IsNullOrEmpty(SelectedDriver.PrimaryHardwareId)) return;
+            try
+            {
+                Clipboard.SetText(SelectedDriver.PrimaryHardwareId);
+                StatusText = $"Hardware ID copiado: {SelectedDriver.PrimaryHardwareId}";
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"Erro ao copiar Hardware ID: {ex.Message}";
+            }
+        }
+
+        private async Task RefreshSingleDriverAsync(InstalledDriver driver)
+        {
+            if (driver == null) return;
+            IsBusy = true;
+            IsProgressIndeterminate = true;
+            StatusText = $"Re-escaneando informações do driver no Windows: {driver.DeviceName}...";
+            try
+            {
+                await DriverEnumerator.RefreshInstalledDriverInfoAsync(driver);
+                StatusText = $"Informações atualizadas do Windows para {driver.DeviceName} (v{driver.DriverVersion}).";
+                OnPropertyChanged(nameof(SelectedDriverDetails));
+            }
+            catch (Exception ex)
+            {
+                StatusText = $"Erro ao re-escanear {driver.DeviceName}: {ex.Message}";
+            }
+            finally
+            {
+                IsBusy = false;
+                IsProgressIndeterminate = false;
+            }
+        }
+
         private bool FilterDriver(object obj)
         {
-            if (CompatText.IsNullOrWhiteSpace(SearchText)) return true;
-            if (obj is InstalledDriver d)
+            if (!(obj is InstalledDriver d)) return false;
+
+            if (HideKernelDrivers && d.IsKernelHal)
             {
-                return (d.DeviceName?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                       (d.Manufacturer?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                       (d.CategoryName?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
-                       (d.PrimaryHardwareId?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0);
+                return false;
             }
-            return false;
+
+            switch (SelectedStatusFilter)
+            {
+                case "Com Atualização":
+                    if (d.Status != DriverStatus.UpdateAvailable) return false;
+                    break;
+                case "Atualizados":
+                    if (d.Status != DriverStatus.UpToDate) return false;
+                    break;
+                case "Não Encontrados":
+                    if (d.Status != DriverStatus.NotFound) return false;
+                    break;
+                case "Com Erro / Aviso":
+                    if (d.Status != DriverStatus.Error) return false;
+                    break;
+                case "Não Verificados":
+                    if (d.Status != DriverStatus.NotChecked) return false;
+                    break;
+            }
+
+            if (CompatText.IsNullOrWhiteSpace(SearchText)) return true;
+
+            return (d.DeviceName?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                   (d.Manufacturer?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                   (d.CategoryName?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0) ||
+                   (d.PrimaryHardwareId?.IndexOf(SearchText, StringComparison.OrdinalIgnoreCase) >= 0);
         }
 
         public async Task ScanDriversAsync()
@@ -234,14 +363,21 @@ namespace DriverUpdate.App.ViewModels
                 Application.Current.Dispatcher.Invoke(() =>
                 {
                     Drivers.Clear();
+                    CategoryExpandedStates.Clear();
                     foreach (var item in list)
                     {
                         // Identifica dispositivos de infraestrutura de Kernel/HAL e define status inicial amigável
                         if (DevicePriorityHelper.IsKernelHalInfrastructure(item))
                         {
+                            item.IsKernelHal = true;
                             item.Status = DriverStatus.UpToDate;
                             item.StatusMessage = "Driver nativo do sistema (Kernel/HAL)";
                             item.IsSelected = false;
+                        }
+
+                        if (!CategoryExpandedStates.ContainsKey(item.CategoryName))
+                        {
+                            CategoryExpandedStates[item.CategoryName] = true;
                         }
 
                         item.PropertyChanged += (s, e) =>
@@ -252,6 +388,12 @@ namespace DriverUpdate.App.ViewModels
                                 OnPropertyChanged(nameof(SelectedUpdatesCount));
                                 OnPropertyChanged(nameof(AvailableUpdatesCount));
                                 OnPropertyChanged(nameof(HasSelectedUpdates));
+
+                                if (e.PropertyName == nameof(InstalledDriver.Status) &&
+                                    !string.Equals(SelectedStatusFilter, "Todos", StringComparison.Ordinal))
+                                {
+                                    FilteredDrivers.Refresh();
+                                }
                             }
                         };
                         Drivers.Add(item);
@@ -381,6 +523,7 @@ namespace DriverUpdate.App.ViewModels
                     OnPropertyChanged(nameof(AvailableUpdatesCount));
                     OnPropertyChanged(nameof(SelectedUpdatesCount));
                     OnPropertyChanged(nameof(HasSelectedUpdates));
+                    UpdateCategoryAutoCollapse(driver.CategoryName);
                 });
 
                 // Hipótese do usuário: Processar 10 itens e aguardar 20 segundos para estabilização
@@ -423,6 +566,26 @@ namespace DriverUpdate.App.ViewModels
             OnPropertyChanged(nameof(HasSelectedUpdates));
         }
 
+        private void UpdateCategoryAutoCollapse(string categoryName)
+        {
+            if (string.IsNullOrEmpty(categoryName)) return;
+
+            var categoryDrivers = Drivers
+                .Where(d => string.Equals(d.CategoryName, categoryName, StringComparison.OrdinalIgnoreCase) &&
+                            (!HideKernelDrivers || !d.IsKernelHal))
+                .ToList();
+
+            if (categoryDrivers.Count == 0) return;
+
+            // Só recolhe automaticamente quando TODOS os dispositivos da categoria já finalizaram a checagem
+            bool anyPending = categoryDrivers.Any(d => d.Status == DriverStatus.NotChecked || d.Status == DriverStatus.Checking);
+            if (anyPending) return;
+
+            bool hasUpdates = categoryDrivers.Any(d => d.Status == DriverStatus.UpdateAvailable);
+            CategoryExpandedStates[categoryName] = hasUpdates;
+            CategoryExpansionChanged?.Invoke(categoryName, hasUpdates);
+        }
+
         public async Task CheckSingleDriverAsync(InstalledDriver driver)
         {
             if (driver == null) return;
@@ -440,6 +603,11 @@ namespace DriverUpdate.App.ViewModels
                 if (driver.Status == DriverStatus.UpdateAvailable)
                 {
                     StatusText = $"Atualização encontrada: {driver.AvailableUpdate.Version} ({driver.AvailableUpdate.Date:dd/MM/yyyy})";
+                    if (!string.IsNullOrEmpty(driver.CategoryName))
+                    {
+                        CategoryExpandedStates[driver.CategoryName] = true;
+                        CategoryExpansionChanged?.Invoke(driver.CategoryName, true);
+                    }
                 }
                 else if (driver.Status == DriverStatus.UpToDate)
                 {
@@ -480,7 +648,18 @@ namespace DriverUpdate.App.ViewModels
                 return;
             }
 
-            var queryResult = await _catalogService.SearchDriversAsync(hwid, forceRefresh);
+            // Para dispositivos da classe System que já usam o driver padrão do Windows (ex: PCI standard ISA bridge)
+            // e possuem SUBSYS específico da placa-mãe, não fazemos fallback sem SUBSYS para evitar pacotes de outros OEMs
+            // (ex: placa de referência AMD 790E1022 em placa-mãe ASUS 87E11043).
+            bool isStandardSystemWithSubsys =
+                string.Equals(driver.DeviceClass, "System", StringComparison.OrdinalIgnoreCase) &&
+                hwid.IndexOf("SUBSYS_", StringComparison.OrdinalIgnoreCase) >= 0 &&
+                (string.Equals(driver.InfName, "machine.inf", StringComparison.OrdinalIgnoreCase) ||
+                 (driver.Manufacturer ?? "").IndexOf("Standard", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 (driver.Manufacturer ?? "").IndexOf("padrão", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                 (driver.Manufacturer ?? "").IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            var queryResult = await _catalogService.SearchDriversAsync(hwid, forceRefresh, allowVenDevFallback: !isStandardSystemWithSubsys);
 
             // Se houve falha de conexão, timeout ou sobrecarga no Catálogo após retries:
             if (!queryResult.Success)
@@ -604,83 +783,40 @@ namespace DriverUpdate.App.ViewModels
             int successCount = 0;
             int total = selectedList.Count;
             bool anyReboot = false;
+            var failedNames = new System.Collections.Generic.List<string>();
 
             App.Log($"--- Iniciando atualização em lote de {total} driver(s) selecionado(s) ---");
 
             for (int i = 0; i < total; i++)
             {
                 var driver = selectedList[i];
-                StatusText = $"[{i + 1}/{total}] Atualizando {driver.DeviceName}...";
-                App.Log($"[{i + 1}/{total}] Preparando atualização para: {driver.DeviceName} (HWID: {driver.PrimaryHardwareId}) | Versão Atual: {driver.DriverVersion} -> Alvo: {driver.AvailableUpdate.Version}");
-
-                try
+                var outcome = await InstallSingleDriverCoreAsync(driver, i, total);
+                if (outcome.Applied)
                 {
-                    string downloadUrl = driver.AvailableUpdate.DownloadUrl;
-                    if (string.IsNullOrEmpty(downloadUrl))
-                    {
-                        App.Log($"Resolvendo URL de download para UpdateId: {driver.AvailableUpdate.UpdateId}...");
-                        downloadUrl = await _catalogService.ResolveDownloadUrlAsync(driver.AvailableUpdate.UpdateId);
-                        driver.AvailableUpdate.DownloadUrl = downloadUrl;
-                    }
-
-                    if (string.IsNullOrEmpty(downloadUrl))
-                    {
-                        App.Log($"[ERRO] Não foi possível resolver a URL do .cab no Catálogo para: {driver.DeviceName} (UpdateId: {driver.AvailableUpdate.UpdateId})");
-                        continue;
-                    }
-
-                    App.Log($"URL de download oficial: {downloadUrl}");
-                    var progress = new Progress<int>(pct =>
-                    {
-                        ProgressPercent = ((i * 100) + pct) / total;
-                    });
-
-                    string cabPath = await DriverInstallerService.DownloadCabAsync(downloadUrl, progress);
-                    string extractedDir = await DriverInstallerService.ExtractCabAsync(cabPath);
-                    var result = await DriverInstallerService.InstallFromFolderAsync(extractedDir);
-
-                    // Limpa temporários após a instalação
-                    DriverInstallerService.CleanupTemp(cabPath, extractedDir);
-
-                    App.Log($"Resultado da instalação para {driver.DeviceName}: Sucesso={result.Success}, Reboot={result.RebootRequired}");
-                    if (result.Success)
-                    {
-                        successCount++;
-                        if (result.RebootRequired) anyReboot = true;
-
-                        // Atualiza as propriedades e status apenas deste dispositivo recém-atualizado!
-                        await DriverEnumerator.RefreshInstalledDriverInfoAsync(driver);
-                        await CheckDriverInternalAsync(driver, forceRefresh: true);
-
-                        // Garante que o item reflita que já está atualizado
-                        if (driver.AvailableUpdate != null)
-                        {
-                            driver.DriverVersion = driver.AvailableUpdate.Version;
-                            if (driver.AvailableUpdate.Date.HasValue)
-                                driver.DriverDate = driver.AvailableUpdate.Date;
-                        }
-                        driver.Status = DriverStatus.UpToDate;
-                        driver.StatusMessage = result.RebootRequired ? "Atualizado (Requer reinicialização do PC)" : "Atualizado com sucesso";
-                        driver.IsSelected = false;
-                    }
-                    else
-                    {
-                        App.Log($"[FALHA] Detalhes da recusa/erro do pnputil:\r\n{result.Message}");
-                    }
+                    successCount++;
+                    if (outcome.RebootRequired) anyReboot = true;
                 }
-                catch (Exception ex)
+                else
                 {
-                    App.Log($"[EXCEÇÃO] Erro ao atualizar {driver.DeviceName}: {ex.Message}\r\n{ex.StackTrace}");
+                    failedNames.Add($"• {driver.DeviceName}: {outcome.Message}");
                 }
             }
 
             IsBusy = false;
             ProgressPercent = 100;
-            StatusText = $"Processo concluído: {successCount} de {total} drivers instalados com sucesso.";
-            App.Log($"--- Atualização em lote finalizada: {successCount}/{total} com sucesso ---");
+            IsProgressIndeterminate = false;
+            StatusText = $"Processo concluído: {successCount} de {total} drivers aplicados com sucesso.";
+            App.Log($"--- Atualização em lote finalizada: {successCount}/{total} aplicados com sucesso ---");
 
             string rebootMsg = anyReboot ? "\n\nAVISO: É necessário reiniciar o computador para concluir todas as atualizações." : "";
-            MessageBox.Show($"Atualização em lote finalizada!\n\nSucesso: {successCount}/{total}{rebootMsg}", "Concluído", MessageBoxButton.OK, MessageBoxImage.Information);
+            string failMsg = failedNames.Count > 0
+                ? "\n\nNão aplicados pelo Windows:\n" + string.Join("\n", failedNames.ToArray())
+                : "";
+            MessageBox.Show(
+                $"Atualização em lote finalizada!\n\nAplicados com sucesso: {successCount}/{total}{rebootMsg}{failMsg}",
+                "Concluído",
+                MessageBoxButton.OK,
+                failedNames.Count > 0 ? MessageBoxImage.Warning : MessageBoxImage.Information);
 
             // Preserva a análise completa dos demais dispositivos, atualizando apenas os contadores e detalhes visuais
             OnPropertyChanged(nameof(SelectedDriverDetails));
@@ -693,11 +829,12 @@ namespace DriverUpdate.App.ViewModels
         {
             if (SelectedDriver?.AvailableUpdate == null) return;
 
-            var update = SelectedDriver.AvailableUpdate;
+            var targetDriver = SelectedDriver;
+            var update = targetDriver.AvailableUpdate;
             var confirm = MessageBox.Show(
                 $"Deseja baixar e instalar a atualização para:\n\n" +
-                $"Dispositivo: {SelectedDriver.DeviceName}\n" +
-                $"Versão Atual: {SelectedDriver.DriverVersion}\n" +
+                $"Dispositivo: {targetDriver.DeviceName}\n" +
+                $"Versão Atual: {targetDriver.DriverVersion}\n" +
                 $"Nova Versão: {update.Version} ({update.Date:dd/MM/yyyy})\n\n" +
                 $"Continuar?",
                 "Confirmação de Atualização",
@@ -709,11 +846,56 @@ namespace DriverUpdate.App.ViewModels
             IsBusy = true;
             IsProgressIndeterminate = false;
             ProgressPercent = 0;
-            StatusText = "Obtendo link oficial de download do Catálogo...";
 
-            App.Log($"--- Iniciando atualização individual de driver ---");
-            App.Log($"Dispositivo: {SelectedDriver.DeviceName} (HWID: {SelectedDriver.PrimaryHardwareId})");
-            App.Log($"Versão Atual: {SelectedDriver.DriverVersion} ({SelectedDriver.DriverDate:dd/MM/yyyy}) -> Alvo: {update.Version} ({update.Date:dd/MM/yyyy})");
+            try
+            {
+                var outcome = await InstallSingleDriverCoreAsync(targetDriver, 0, 1);
+
+                if (outcome.Applied)
+                {
+                    StatusText = "Driver instalado com sucesso!";
+                    string rebootMsg = outcome.RebootRequired ? "\n\nAVISO: É necessário reiniciar o computador." : "";
+                    MessageBox.Show($"O driver foi instalado com sucesso!{rebootMsg}", "Sucesso", MessageBoxButton.OK, MessageBoxImage.Information);
+                }
+                else
+                {
+                    StatusText = "O pacote não foi aplicado ao dispositivo.";
+                    MessageBox.Show($"A atualização não foi aplicada ao dispositivo.\n\nDetalhes:\n{outcome.Message}", "Aviso de Instalação", MessageBoxButton.OK, MessageBoxImage.Warning);
+                }
+
+                OnPropertyChanged(nameof(SelectedDriverDetails));
+                OnPropertyChanged(nameof(AvailableUpdatesCount));
+                OnPropertyChanged(nameof(SelectedUpdatesCount));
+                OnPropertyChanged(nameof(HasSelectedUpdates));
+            }
+            catch (Exception ex)
+            {
+                App.Log($"[EXCEÇÃO] Erro ao instalar driver: {ex.Message}\r\n{ex.StackTrace}");
+                StatusText = $"Erro: {ex.Message}";
+                MessageBox.Show($"Ocorreu um erro: {ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                IsBusy = false;
+                IsProgressIndeterminate = false;
+            }
+        }
+
+        private async Task<(bool Applied, bool RebootRequired, string Message)> InstallSingleDriverCoreAsync(InstalledDriver driver, int batchIndex, int batchTotal)
+        {
+            var update = driver.AvailableUpdate;
+            string prefix = batchTotal > 1 ? $"[{batchIndex + 1}/{batchTotal}] " : "";
+
+            driver.IsInstalling = true;
+            driver.IsInstallIndeterminate = true;
+            driver.InstallProgress = 0;
+            driver.InstallPhaseText = "Obtendo link...";
+            StatusText = $"{prefix}Obtendo link oficial para {driver.DeviceName}...";
+
+            App.Log($"{prefix}Preparando atualização para: {driver.DeviceName} (HWID: {driver.PrimaryHardwareId}) | Versão Atual: {driver.DriverVersion} ({driver.DriverDate:dd/MM/yyyy}) -> Alvo: {update.Version} ({update.Date:dd/MM/yyyy})");
+
+            string previousVersion = driver.DriverVersion ?? "";
+            DateTime? previousDate = driver.DriverDate;
 
             try
             {
@@ -729,73 +911,94 @@ namespace DriverUpdate.App.ViewModels
                 {
                     string msg = "Não foi possível obter o link de download (.cab) do Microsoft Update Catalog.";
                     App.Log($"[ERRO] {msg} (UpdateId: {update.UpdateId})");
-                    throw new Exception(msg);
+                    driver.Status = DriverStatus.Error;
+                    driver.StatusMessage = msg;
+                    return (false, false, msg);
                 }
 
                 App.Log($"URL de download oficial: {downloadUrl}");
-                StatusText = "Baixando arquivo .cab oficial da Microsoft...";
+                driver.IsInstallIndeterminate = false;
+                driver.InstallPhaseText = "Baixando 0%...";
+                StatusText = $"{prefix}Baixando {driver.DeviceName}...";
+
                 var progress = new Progress<int>(pct =>
                 {
-                    ProgressPercent = pct;
-                    StatusText = $"Baixando .cab: {pct}%";
+                    driver.InstallProgress = pct;
+                    driver.InstallPhaseText = $"Baixando {pct}%";
+                    ProgressPercent = batchTotal > 1 ? ((batchIndex * 100) + pct) / batchTotal : pct;
+                    StatusText = $"{prefix}Baixando {driver.DeviceName}: {pct}%";
                 });
 
                 string cabPath = await DriverInstallerService.DownloadCabAsync(downloadUrl, progress);
 
-                StatusText = "Extraindo arquivos do driver...";
+                driver.IsInstallIndeterminate = true;
+                driver.InstallPhaseText = "Extraindo...";
                 IsProgressIndeterminate = true;
+                StatusText = $"{prefix}Extraindo arquivos de {driver.DeviceName}...";
                 string extractedDir = await DriverInstallerService.ExtractCabAsync(cabPath);
 
-                StatusText = "Instalando driver via pnputil.exe...";
+                driver.InstallPhaseText = "Instalando...";
+                StatusText = $"{prefix}Instalando {driver.DeviceName} via pnputil.exe...";
                 var result = await DriverInstallerService.InstallFromFolderAsync(extractedDir);
 
                 // Limpeza temporários
                 DriverInstallerService.CleanupTemp(cabPath, extractedDir);
 
-                App.Log($"Resultado da instalação: Sucesso={result.Success}, Reboot={result.RebootRequired}");
-                App.Log($"Detalhes da saída do pnputil:\r\n{result.Message}");
+                App.Log($"Resultado do pnputil para {driver.DeviceName}: Success={result.Success}, PackageAdded={result.PackageAddedToStore}, DeviceUpdated={result.DeviceUpdated}, Reboot={result.RebootRequired}");
 
-                if (result.Success)
+                if (!result.Success)
                 {
-                    StatusText = "Driver instalado com sucesso!";
-                    App.Log($"Atualizando informações do dispositivo recém-instalado: {SelectedDriver.DeviceName}...");
-                    await DriverEnumerator.RefreshInstalledDriverInfoAsync(SelectedDriver);
-                    await CheckDriverInternalAsync(SelectedDriver, forceRefresh: true);
-
-                    if (SelectedDriver.AvailableUpdate != null)
-                    {
-                        SelectedDriver.DriverVersion = SelectedDriver.AvailableUpdate.Version;
-                        if (SelectedDriver.AvailableUpdate.Date.HasValue)
-                            SelectedDriver.DriverDate = SelectedDriver.AvailableUpdate.Date;
-                    }
-                    SelectedDriver.Status = DriverStatus.UpToDate;
-                    SelectedDriver.StatusMessage = result.RebootRequired ? "Atualizado (Requer reinicialização do PC)" : "Atualizado com sucesso";
-                    SelectedDriver.IsSelected = false;
-
-                    string rebootMsg = result.RebootRequired ? "\n\nAVISO: É necessário reiniciar o computador." : "";
-                    MessageBox.Show($"O driver foi instalado com sucesso!{rebootMsg}", "Sucesso", MessageBoxButton.OK, MessageBoxImage.Information);
-
-                    // Preserva a análise completa dos demais dispositivos
-                    OnPropertyChanged(nameof(SelectedDriverDetails));
-                    OnPropertyChanged(nameof(AvailableUpdatesCount));
-                    OnPropertyChanged(nameof(SelectedUpdatesCount));
-                    OnPropertyChanged(nameof(HasSelectedUpdates));
+                    App.Log($"[FALHA] Erro do pnputil:\r\n{result.Message}");
+                    driver.Status = DriverStatus.Error;
+                    driver.StatusMessage = "Falha na execução do pnputil.exe";
+                    return (false, false, result.Message);
                 }
-                else
+
+                // Re-consulta a versão REAL instalada no Windows via WMI (fonte da verdade!)
+                driver.InstallPhaseText = "Validando...";
+                await DriverEnumerator.RefreshInstalledDriverInfoAsync(driver);
+
+                bool versionChanged = !string.Equals(previousVersion, driver.DriverVersion ?? "", StringComparison.OrdinalIgnoreCase);
+                bool dateChanged = previousDate != driver.DriverDate;
+                bool actuallyApplied = versionChanged || dateChanged || result.DeviceUpdated || result.RebootRequired;
+
+                if (!actuallyApplied)
                 {
-                    StatusText = "Falha ao instalar o driver.";
-                    MessageBox.Show($"A instalação falhou.\n\nDetalhes:\n{result.Message}", "Erro de Instalação", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    string warnMsg = "Pacote adicionado ao repositório (Driver Store), mas o Windows não aplicou ao dispositivo (HWID/SUBSYS incompatível ou driver atual tem maior prioridade).";
+                    App.Log($"[AVISO] {driver.DeviceName}: {warnMsg} Versão WMI permaneceu {driver.DriverVersion}.");
+                    driver.Status = DriverStatus.Error;
+                    driver.StatusMessage = warnMsg;
+                    return (false, false, warnMsg);
                 }
+
+                // A atualização foi de fato aplicada (ou aguarda reboot): re-checa apenas este item!
+                await CheckDriverInternalAsync(driver, forceRefresh: true);
+                if (result.RebootRequired && driver.Status == DriverStatus.UpdateAvailable)
+                {
+                    driver.Status = DriverStatus.UpToDate;
+                    driver.StatusMessage = "Atualizado (Requer reinicialização do PC)";
+                }
+                else if (driver.Status == DriverStatus.UpToDate)
+                {
+                    driver.StatusMessage = "Atualizado com sucesso";
+                }
+                driver.IsSelected = false;
+
+                return (true, result.RebootRequired, null);
             }
             catch (Exception ex)
             {
-                App.Log($"[EXCEÇÃO] Erro ao instalar driver: {ex.Message}\r\n{ex.StackTrace}");
-                StatusText = $"Erro: {ex.Message}";
-                MessageBox.Show($"Ocorreu um erro: {ex.Message}", "Erro", MessageBoxButton.OK, MessageBoxImage.Error);
+                App.Log($"[EXCEÇÃO] Erro ao atualizar {driver.DeviceName}: {ex.Message}\r\n{ex.StackTrace}");
+                driver.Status = DriverStatus.Error;
+                driver.StatusMessage = ex.Message;
+                return (false, false, ex.Message);
             }
             finally
             {
-                IsBusy = false;
+                driver.IsInstalling = false;
+                driver.IsInstallIndeterminate = false;
+                driver.InstallProgress = 0;
+                driver.InstallPhaseText = "";
                 IsProgressIndeterminate = false;
             }
         }

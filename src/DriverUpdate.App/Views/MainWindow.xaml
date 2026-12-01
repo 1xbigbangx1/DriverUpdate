@@ -38,8 +38,8 @@
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
 
-                <!-- Título e Info do SO -->
-                <DockPanel Grid.Row="0" Margin="0,0,0,12">
+                <!-- Título, Info do SO e Filtros -->
+                <DockPanel Grid.Row="0" Margin="0,0,0,10">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center" DockPanel.Dock="Left">
                         <TextBlock Text="💻 Gerenciador &amp; Atualizador de Drivers" FontSize="20" FontWeight="Bold" Foreground="{StaticResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                         <Border Background="#E1DFDD" CornerRadius="12" Padding="8,3" Margin="14,0,0,0" VerticalAlignment="Center">
@@ -47,38 +47,73 @@
                         </Border>
                     </StackPanel>
 
-                    <!-- Caixa de Pesquisa -->
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right">
-                        <TextBlock Text="Filtrar:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
-                        <TextBox Width="240" Padding="6,4" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center"/>
+                    <!-- Caixa de Pesquisa e Filtro de Status -->
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <TextBlock Text="Status:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
+                        <ComboBox Width="155"
+                                  ItemsSource="{Binding StatusFilterOptions}"
+                                  SelectedItem="{Binding SelectedStatusFilter}"
+                                  Padding="6,4"
+                                  Margin="0,0,12,0"
+                                  VerticalAlignment="Center"
+                                  ToolTip="Filtrar dispositivos por status no Catálogo"/>
+
+                        <TextBlock Text="Buscar:" VerticalAlignment="Center" Margin="0,0,6,0" Foreground="{StaticResource TextSecondaryBrush}" FontSize="13"/>
+                        <TextBox Width="210" Padding="6,4" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}" VerticalAlignment="Center" ToolTip="Filtrar por nome, fabricante, categoria ou Hardware ID"/>
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Botões de Ação Global -->
-                <WrapPanel Grid.Row="1" Orientation="Horizontal">
-                    <Button Content="🔍 1. Escanear Drivers do PC" Command="{Binding ScanDriversCommand}" ToolTip="Reescanear dispositivos físicos e drivers instalados no computador"/>
-                    <Button Content="🌐 2. Verificar Atualizações no Catálogo" Command="{Binding CheckUpdatesCommand}" Style="{StaticResource SuccessButton}" Margin="6,0" ToolTip="Consulta o Microsoft Update Catalog para cada dispositivo de acordo com a versão e arquitetura do Windows"/>
-                    
-                    <!-- Botão de Atualização em Lote -->
-                    <Button Command="{Binding UpdateAllSelectedCommand}" 
-                            Style="{StaticResource SuccessButton}" 
-                            Visibility="{Binding HasSelectedUpdates, Converter={StaticResource BoolToVis}}"
-                            Margin="6,0"
-                            FontWeight="Bold">
-                        <Button.Content>
-                            <TextBlock Text="{Binding SelectedUpdatesCount, StringFormat='📥 Atualizar Selecionados ({0})'}"/>
-                        </Button.Content>
-                    </Button>
+                <!-- Botões de Ação Global + Controles de Visualização -->
+                <DockPanel Grid.Row="1">
+                    <WrapPanel Orientation="Horizontal" DockPanel.Dock="Left" VerticalAlignment="Center">
+                        <Button Content="🔍 1. Escanear Drivers do PC" Command="{Binding ScanDriversCommand}" ToolTip="Reescanear dispositivos físicos e drivers instalados no computador"/>
+                        <Button Content="🌐 2. Verificar Atualizações no Catálogo" Command="{Binding CheckUpdatesCommand}" Style="{StaticResource SuccessButton}" Margin="6,0" ToolTip="Consulta o Microsoft Update Catalog para cada dispositivo de acordo com a versão e arquitetura do Windows"/>
+                        
+                        <!-- Botão de Atualização em Lote -->
+                        <Button Command="{Binding UpdateAllSelectedCommand}" 
+                                Style="{StaticResource SuccessButton}" 
+                                Visibility="{Binding HasSelectedUpdates, Converter={StaticResource BoolToVis}}"
+                                Margin="6,0"
+                                FontWeight="Bold">
+                            <Button.Content>
+                                <TextBlock Text="{Binding SelectedUpdatesCount, StringFormat='📥 Atualizar Selecionados ({0})'}"/>
+                            </Button.Content>
+                        </Button>
 
-                    <Button Content="📁 Instalar de Pasta Local (.inf)" Command="{Binding InstallFromFolderCommand}" Style="{StaticResource SecondaryButton}" Margin="6,0" ToolTip="Instalar arquivos .inf extraídos de um arquivo ZIP do DriverPack usando pnputil"/>
-                    <Button Content="⏹️ Cancelar" Command="{Binding CancelCommand}" Style="{StaticResource SecondaryButton}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="6,0"/>
-                </WrapPanel>
+                        <Button Content="📁 Instalar de Pasta Local (.inf)" Command="{Binding InstallFromFolderCommand}" Style="{StaticResource SecondaryButton}" Margin="6,0" ToolTip="Instalar arquivos .inf extraídos de um arquivo ZIP do DriverPack usando pnputil"/>
+                        <Button Content="⏹️ Cancelar" Command="{Binding CancelCommand}" Style="{StaticResource SecondaryButton}" Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}" Margin="6,0"/>
+                    </WrapPanel>
+
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <CheckBox Content="Ocultar Nativos (Kernel)"
+                                  IsChecked="{Binding HideKernelDrivers}"
+                                  VerticalAlignment="Center"
+                                  Margin="0,0,12,0"
+                                  FontSize="12"
+                                  Foreground="{StaticResource TextSecondaryBrush}"
+                                  ToolTip="Oculta dispositivos nativos de Kernel/HAL que não possuem atualizações avulsas"/>
+                        <Button Content="⊟ Recolher Todas"
+                                Command="{Binding CollapseAllCategoriesCommand}"
+                                Style="{StaticResource SecondaryButton}"
+                                Padding="8,4"
+                                Margin="0,0,4,0"
+                                FontSize="12"
+                                ToolTip="Recolhe todas as categorias de dispositivos"/>
+                        <Button Content="⊞ Expandir Todas"
+                                Command="{Binding ExpandAllCategoriesCommand}"
+                                Style="{StaticResource SecondaryButton}"
+                                Padding="8,4"
+                                FontSize="12"
+                                ToolTip="Expande todas as categorias de dispositivos"/>
+                    </StackPanel>
+                </DockPanel>
             </Grid>
         </Border>
 
         <!-- 2. TABELA PRINCIPAL DE DRIVERS (ESTRUTURA IGUAL GERENCIADOR DE DISPOSITIVOS) -->
         <Border Grid.Row="1" Margin="12,8,12,6" Background="White" BorderBrush="{StaticResource BorderBrush}" BorderThickness="1" CornerRadius="4">
-            <DataGrid ItemsSource="{Binding FilteredDrivers}" 
+            <DataGrid x:Name="DriversDataGrid"
+                      ItemsSource="{Binding FilteredDrivers}" 
                       SelectedItem="{Binding SelectedDriver}"
                       AutoGenerateColumns="False" 
                       IsReadOnly="False"
@@ -101,6 +136,27 @@
                     </Style>
                     <Style TargetType="DataGridRow">
                         <Setter Property="Padding" Value="0,4"/>
+                        <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=DataGrid}}"/>
+                        <EventSetter Event="PreviewMouseRightButtonDown" Handler="DataGridRow_PreviewMouseRightButtonDown"/>
+                        <Setter Property="ContextMenu">
+                            <Setter.Value>
+                                <ContextMenu>
+                                    <MenuItem Header="📥 Instalar Esta Atualização"
+                                              FontWeight="SemiBold"
+                                              Visibility="{Binding PlacementTarget.DataContext.HasUpdateAvailable, RelativeSource={RelativeSource AncestorType=ContextMenu}, Converter={StaticResource BoolToVis}}"
+                                              Command="{Binding PlacementTarget.Tag.DownloadAndInstallCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <MenuItem Header="🔎 Checar no Catálogo"
+                                              Command="{Binding PlacementTarget.Tag.CheckSingleDriverCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <MenuItem Header="🔄 Re-escanear Driver no Windows (WMI)"
+                                              Command="{Binding PlacementTarget.Tag.RefreshSingleDriverCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <Separator/>
+                                    <MenuItem Header="📋 Copiar Hardware ID"
+                                              Command="{Binding PlacementTarget.Tag.CopyHardwareIdCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                    <MenuItem Header="🌐 Abrir no DriverPack"
+                                              Command="{Binding PlacementTarget.Tag.OpenDriverPackCommand, RelativeSource={RelativeSource AncestorType=ContextMenu}}"/>
+                                </ContextMenu>
+                            </Setter.Value>
+                        </Setter>
                     </Style>
                 </DataGrid.Resources>
 
@@ -113,6 +169,10 @@
                                     <Setter.Value>
                                         <ControlTemplate TargetType="{x:Type GroupItem}">
                                             <Expander IsExpanded="True" 
+                                                      Tag="{Binding Name}"
+                                                      Loaded="CategoryExpander_Loaded"
+                                                      Expanded="CategoryExpander_Expanded"
+                                                      Collapsed="CategoryExpander_Collapsed"
                                                       Background="#F5F7FA" 
                                                       BorderBrush="#E5E5E5" 
                                                       BorderThickness="0,0,0,1"
@@ -151,14 +211,31 @@
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
 
-                    <!-- Coluna Status no Catálogo -->
+                    <!-- Coluna Status no Catálogo (com barra de progresso inline durante instalação) -->
                     <DataGridTemplateColumn Header="Status no Catálogo" Width="190" IsReadOnly="True">
                         <DataGridTemplateColumn.CellTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding StatusDisplay}" 
-                                           FontWeight="SemiBold"
-                                           VerticalAlignment="Center"
-                                           Foreground="{Binding Status, Converter={StaticResource StatusColorConverter}}"/>
+                                <Grid VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding StatusDisplay}" 
+                                               FontWeight="SemiBold"
+                                               VerticalAlignment="Center"
+                                               Visibility="{Binding IsInstalling, Converter={StaticResource InvertBoolToVis}}"
+                                               Foreground="{Binding Status, Converter={StaticResource StatusColorConverter}}"/>
+                                    <StackPanel Orientation="Vertical"
+                                                VerticalAlignment="Center"
+                                                Visibility="{Binding IsInstalling, Converter={StaticResource BoolToVis}}">
+                                        <TextBlock Text="{Binding InstallPhaseText}"
+                                                   FontSize="11"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="#0078D4"
+                                                   Margin="0,0,0,2"/>
+                                        <ProgressBar Height="8"
+                                                     Minimum="0"
+                                                     Maximum="100"
+                                                     Value="{Binding InstallProgress}"
+                                                     IsIndeterminate="{Binding IsInstallIndeterminate}"/>
+                                    </StackPanel>
+                                </Grid>
                             </DataTemplate>
                         </DataGridTemplateColumn.CellTemplate>
                     </DataGridTemplateColumn>
