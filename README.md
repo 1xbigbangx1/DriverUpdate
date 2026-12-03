@@ -169,7 +169,7 @@ DriverUpdate/
 │   ├── DriverUpdate.App/              <- app moderno (WPF, net48)
 │   └── DriverUpdate.App.Net35/        <- app legacy (WPF 3.0, net35)
 └── tests/
-    └── DriverUpdate.Core.Tests/       <- MSTest (16 testes)
+    └── DriverUpdate.Core.Tests/       <- MSTest (18 testes)
 ```
 
 ---

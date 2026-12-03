@@ -8,7 +8,7 @@
 
 ## Checklist
 
-- [ ] `dotnet test DriverUpdate.slnf -c Release` passa (16/16)
+- [ ] `dotnet test DriverUpdate.slnf -c Release` passa (18/18)
 - [ ] Build `Debug` e `Release` sem erros nem avisos novos
 - [ ] Nenhum `bin/`, `obj/`, `app.log`, `.exe`, `.dll` ou `.pdb` no diff
 - [ ] Não introduzi `ScanDriversAsync()` após instalação

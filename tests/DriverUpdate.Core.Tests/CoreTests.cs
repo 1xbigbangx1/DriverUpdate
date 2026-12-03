@@ -235,15 +235,36 @@ namespace DriverUpdate.Core.Tests
         }
 
         [TestMethod]
-        public async Task ResolveDownloadUrl_ShouldMatchModernCdnSubdomain()
+        public void ExtractCabUrl_ShouldMatchModernCdnSubdomain()
         {
-            var service = new MsCatalogService();
-            string updateId = "a7328891-3156-4026-8691-70b6008ffb25"; // Realtek
-            string url = await service.ResolveDownloadUrlAsync(updateId);
+            // Trecho real do DownloadDialog.aspx do Microsoft Update Catalog.
+            string html =
+                "downloadInformation[0].files[0].url = " +
+                "'https://catalog.s.download.windowsupdate.com/d/msdownload/update/driver/drvs/2026/01/" +
+                "16270d4d-ca9d-4fb6-a0f4-e4354f3f98bb_63e362b5d90631a42779ff2986cd9e92eb2dc96f.cab';";
+
+            string url = MsCatalogService.ExtractCabUrl(html);
 
             Assert.IsNotNull(url, "URL do .cab não pode ser nula");
             Assert.IsTrue(url.EndsWith(".cab", StringComparison.OrdinalIgnoreCase), "URL deve apontar para um arquivo .cab");
-            Assert.IsTrue(url.IndexOf("windowsupdate.com", StringComparison.OrdinalIgnoreCase) >= 0, "URL deve vir da CDN do Windows Update");
+            Assert.IsTrue(url.IndexOf("catalog.s.download.windowsupdate.com", StringComparison.OrdinalIgnoreCase) >= 0,
+                "Deve aceitar o subdomínio catalog.s.download (CDN atual da Microsoft)");
+        }
+
+        [TestMethod]
+        public void ExtractCabUrl_ShouldReturnNullWhenNoCabIsPresent()
+        {
+            Assert.IsNull(MsCatalogService.ExtractCabUrl("<html><body>Nenhum arquivo</body></html>"));
+            Assert.IsNull(MsCatalogService.ExtractCabUrl(null));
+            Assert.IsNull(MsCatalogService.ExtractCabUrl(""));
+        }
+
+        [TestMethod]
+        public void ExtractCabUrl_ShouldFallbackToAnyCabLink()
+        {
+            string html = "<a href=\"https://catalog.s.download.windowsupdate.com/x/y/arquivo.cab\">baixar</a>";
+            Assert.AreEqual("https://catalog.s.download.windowsupdate.com/x/y/arquivo.cab",
+                MsCatalogService.ExtractCabUrl(html));
         }
 
         [TestMethod]

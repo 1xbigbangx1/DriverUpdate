@@ -259,6 +259,22 @@ namespace DriverUpdate.Core.Services
         /// <summary>
         /// Obtém a URL direta de download do arquivo .cab associado ao UpdateId.
         /// </summary>
+        /// <summary>
+        /// Extrai a URL do .cab do HTML do DownloadDialog. Puro (sem I/O) para ser testavel.
+        /// Aceita qualquer subdominio de windowsupdate.com, incluindo catalog.s.download.
+        /// </summary>
+        public static string ExtractCabUrl(string responseHtml)
+        {
+            if (CompatText.IsNullOrWhiteSpace(responseHtml)) return null;
+
+            var match = CabUrlRegex.Match(responseHtml);
+            if (match.Success) return match.Value;
+
+            // Fallback para qualquer link .cab presente no dialogo de download
+            var fallbackMatch = Regex.Match(responseHtml, @"https?://[^'""\s<>]+\.cab", RegexOptions.IgnoreCase);
+            return fallbackMatch.Success ? fallbackMatch.Value : null;
+        }
+
         public async Task<string> ResolveDownloadUrlAsync(string updateId)
         {
             if (CompatText.IsNullOrWhiteSpace(updateId)) return null;
@@ -285,17 +301,10 @@ namespace DriverUpdate.Core.Services
 
                 string responseHtml = result.Body ?? string.Empty;
 
-                var match = CabUrlRegex.Match(responseHtml);
-                if (match.Success)
+                string cabUrl = ExtractCabUrl(responseHtml);
+                if (!CompatText.IsNullOrWhiteSpace(cabUrl))
                 {
-                    return match.Value;
-                }
-
-                // Fallback para qualquer link .cab presente no diálogo de download
-                var fallbackMatch = Regex.Match(responseHtml, @"https?://[^'""\s<>]+\.cab", RegexOptions.IgnoreCase);
-                if (fallbackMatch.Success)
-                {
-                    return fallbackMatch.Value;
+                    return cabUrl;
                 }
             }
             catch (Exception ex)
