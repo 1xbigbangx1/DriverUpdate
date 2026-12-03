@@ -1,35 +1,59 @@
-# Driver Update Tool (.NET Framework 4.8 WPF)
+# Driver Update Tool (.NET Framework WPF)
 
-Ferramenta nativa, leve e profissional em C# / WPF para Windows (compatível com Windows 7 SP1, 8.1, 10 e 11) para listar drivers instalados via WMI, verificar atualizações oficiais no **Microsoft Update Catalog** por Hardware ID (HWID), e baixar/instalar os pacotes oficiais `.cab` via `expand.exe` e `pnputil.exe`.
+Ferramenta nativa, leve e profissional em C# / WPF para Windows para listar drivers instalados via WMI, verificar atualizações oficiais no **Microsoft Update Catalog** por Hardware ID (HWID) e baixar/instalar os pacotes oficiais `.cab` via `expand.exe` e `pnputil.exe`.
+
+Duas edições, uma base de código:
+
+| Edição | Alvo | Requisitos no PC | Transporte HTTP |
+|---|---|---|---|
+| **modern** | .NET Framework 4.8 (`net48`) | Windows 7 SP1+ com .NET 4.8 | `HttpClient` + Schannel |
+| **legacy** | .NET Framework 3.5 (`net35`) + WPF 3.0 | Windows 7 RTM+ (CLR 2.0 inbox) | BouncyCastle (TLS 1.2 sem depender do Schannel) |
+
+- Sem WebView2, sem Node.js, sem .NET Core/.NET 6/8.
+- Executável moderno com poucos KB + dependências (`HtmlAgilityPack`, `BouncyCastle`).
 
 ---
 
 ## 🚀 Principais Características
 
-- **Ultra Leve e Portátil:**
-  - Compilado em **.NET Framework 4.8** (`net48`), gerando um executável único de apenas **~380 KB**.
-  - Não requer WebView2, Node.js ou instalação do .NET Core / .NET 6/8.
-  - Compatível com máquinas antigas de bancada (Windows 7 SP1 com TLS 1.2 ativado) até o Windows 11 24H2+.
-- **Detecção Inteligente de Hardware:**
-  - Varredura via WMI (`Win32_PnPSignedDriver`) com deduplicação por `DeviceID` (Instance Path).
-  - Reconhece dispositivos físicos reais (PCI, USB, HDAUDIO, ACPI, HID, DISPLAY, SCSI, BTH).
-  - Identifica e isenta instantaneamente ~74 nós nativos de Kernel/HAL da placa-mãe (núcleos de CPU, temporizadores, controladores DMA, PIC, etc.) marcando-os como `✔ Nativo do Sistema (Kernel)`.
-- **Fila Prioritária e Proteção Anti-Throttling:**
-  - Varredura prioritária ordenada: **GPU -> Rede -> Armazenamento (NVMe/RAID) -> Áudio -> Segurança (TPM/PSP) -> Chipsets -> USB -> Periféricos**.
-  - **Lotes de 10 Itens com Pausa de 20s:** Previne que o firewall/WAF da Microsoft ative bloqueio por taxa (*rate-limit*).
-  - **Circuit Breaker de 70 Segundos:** Se o servidor da Microsoft responder com sobrecarga, o sistema congela as consultas por 70s com contagem regressiva em tempo real na tela e retoma automaticamente.
-  - **Anti-Zumbi TCP:** Força `ConnectionClose = true` em cada requisição para evitar que conexões ociosas congelem e causem timeout após longas pausas.
-- **Motor de Comparação Rigoroso (`VersionComparer`):**
-  - Prioriza a data do driver sobre o número de versão (evitando a pegadinha da Microsoft de datar drivers genéricos em 21/06/2006).
-  - **Regra Anti-Downgrade de SO:** Impede que pacotes legados de Windows 8.1/7 (`6.3.x`) sejam sugeridos para drivers nativos do Windows 10/11 (`10.0.x`), como no caso de portas seriais COM.
-  - **Filtro Anti Cross-OEM:** Impede que drivers de terceiros (celulares Samsung/LG) contaminem portas seriais padrão da placa-mãe.
-- **Instalação Oficial e Segura:**
-  - Download em streaming direto da CDN oficial da Microsoft (`catalog.s.download.windowsupdate.com`).
-  - Extração nativa via `expand.exe`.
-  - Instalação oficial via `pnputil.exe` (`/add-driver ... /install` no Win 10/11 ou `-i -a` no Win 7).
-  - Re-checagem seletiva apenas dos dispositivos atualizados, **preservando 100% da análise dos demais dispositivos**.
-  - Requer privilégios de Administrador (`requireAdministrator` no manifesto) para gravação no Driver Store do Windows.
-  - Registro minucioso de cada etapa no arquivo `app.log`.
+### Detecção Inteligente de Hardware
+- Varredura via WMI (`Win32_PnPSignedDriver`) com deduplicação por `DeviceID` (Instance Path).
+- Reconhece dispositivos físicos reais (PCI, USB, HDAUDIO, ACPI, HID, DISPLAY, SCSI, BTH).
+- Identifica e isenta instantaneamente ~74 nós nativos de Kernel/HAL da placa-mãe (núcleos de CPU, temporizadores, DMA, PIC, RTC, root hubs, bridges) marcando-os como `✔ Nativo do Sistema (Kernel)` — **zero requisições de rede**.
+- **Re-escaneamento pontual:** cada dispositivo pode ser re-lido do WMI individualmente sem apagar a análise dos demais.
+
+### Fila Prioritária e Proteção Anti-Throttling
+- Ordem de varredura: **GPU → Rede → Armazenamento (NVMe/RAID) → Áudio → Segurança (TPM/PSP) → Chipsets → USB → Periféricos**.
+- **Lotes de 10 itens com pausa de 20s:** mantém a taxa abaixo do limite do WAF da Microsoft.
+- **Circuit Breaker de 70s:** quando o Catálogo responde com sobrecarga (HTTP 200 + HTML sem `updateMatches`/`noResultText`), o tráfego é congelado por 70s com contagem regressiva na UI.
+- **Anti-Zumbi TCP:** `Connection: close` em cada requisição, evitando sockets congelados após pausas longas.
+- **Re-tentativa estrita:** um dispositivo que falhou é re-tentado (até 2x) — nunca é pulado.
+- **Cache de sessão por HWID:** dispositivos com HWID idêntico (16 núcleos de CPU, hubs repetidos) consultam a web uma única vez.
+
+### Busca no Catálogo com Precisão de OEM
+- Consulta primeiro pelo HWID **com `SUBSYS`** (ex.: `PCI\VEN_1002&DEV_1638&SUBSYS_88091043`), evitando baixar pacotes de outro fabricante (ex.: pacote HP em placa ASUS).
+- Fallback para `VEN&DEV` apenas quando não há resultado específico — e **desativado** para dispositivos padrão de `System` com `SUBSYS` próprio (evita falsos positivos como `PCI standard ISA bridge`).
+
+### Motor de Comparação Rigoroso (`VersionComparer`)
+- **Data tem prioridade sobre versão** (trata a data sintética de 21/06/2006 dos drivers inbox).
+- **Anti-downgrade de SO:** pacotes legados `6.x` (Win 7/8.1) nunca substituem drivers nativos `10.0.x` do Windows 10/11.
+- **Anti cross-OEM:** portas seriais genéricas da placa-mãe rejeitam drivers de celulares (Samsung/LG/Huawei).
+
+### Instalação Oficial com Validação Honesta
+- Download em streaming da CDN oficial (`catalog.s.download.windowsupdate.com`), extração via `expand.exe` e instalação via `pnputil.exe` (`/add-driver ... /install` no Win 10/11, `-i -a` no Win 7).
+- **Sem falsos positivos:** `pnputil` retorna `0` mesmo quando apenas copia o `.inf` para o Driver Store. O app re-lê a versão/data **real** do WMI e só marca `✅ Atualizado` se o dispositivo realmente mudou (ou se há reboot pendente `3010`). Caso contrário, reporta: *"Pacote adicionado ao repositório, mas o Windows não aplicou ao dispositivo"*.
+- **Preservação de análise:** após instalar, apenas o item afetado é atualizado — os demais mantêm seus status.
+- Requer Administrador (`requireAdministrator` no manifesto) para gravar no Driver Store.
+- Log detalhado de cada etapa em `app.log` (URL, bytes, INFs, linha de comando, exit code e saída completa).
+
+### Interface (UI/UX)
+- Lista agrupada por categoria no estilo Gerenciador de Dispositivos, com `Expander` por grupo.
+- **Filtro por status:** `Todos`, `Com Atualização`, `Atualizados`, `Não Encontrados`, `Com Erro / Aviso`, `Não Verificados`.
+- **Ocultar Nativos (Kernel)** — ativo por padrão, esconde os ~74 nós de infraestrutura.
+- **Recolher Todas / Expandir Todas** e **recolhimento automático em tempo real**: ao terminar a checagem, categorias sem nenhuma atualização se fecham sozinhas (só quando todos os seus itens já foram verificados).
+- **Barra de progresso inline na linha do driver** (`Baixando 45%`, `Extraindo...`, `Instalando...`, `Validando...`), tanto no lote quanto na instalação individual.
+- **Menu de contexto (botão direito):** Instalar Esta Atualização *(só quando há atualização)*, Checar no Catálogo, Re-escanear Driver no Windows (WMI), Copiar Hardware ID e Abrir no DriverPack.
+- Busca textual por nome, fabricante, categoria ou Hardware ID.
 
 ---
 
@@ -39,36 +63,38 @@ Ferramenta nativa, leve e profissional em C# / WPF para Windows (compatível com
 DriverUpdate/
 │
 ├── DriverUpdate.sln
+├── DriverUpdate.slnf                  <- filtro de solução para build/testes via dotnet
 ├── README.md                          <- Este arquivo
-├── ARCHITECTURE.md                    <- Documentação técnica aprofundada da arquitetura
+├── ARCHITECTURE.md                    <- Documentação técnica aprofundada
 ├── .github/
-│   └── copilot-instructions.md        <- Instruções de contexto para o GitHub Copilot
+│   └── copilot-instructions.md        <- Contexto para o GitHub Copilot
 │
 ├── src/
-│   ├── DriverUpdate.Core/             <- Biblioteca de lógica de negócio e serviços (.NET 4.8)
-│   │   ├── Models/
-│   │   │   ├── InstalledDriver.cs     <- Modelo do dispositivo (INotifyPropertyChanged)
-│   │   │   └── CatalogDriverUpdate.cs <- Modelo de atualização retornado pelo catálogo
+│   ├── DriverUpdate.Core/             <- Lógica de negócio (multi-target net48 + net35)
+│   │   ├── Models/                    <- InstalledDriver, CatalogDriverUpdate, DriverStatus
 │   │   ├── Services/
-│   │   │   ├── DriverEnumerator.cs    <- Listagem WMI e atualização pontual de drivers
-│   │   │   ├── MsCatalogService.cs    <- Scraping, fila anti-bloqueio, cache e download de .cab
+│   │   │   ├── DriverEnumerator.cs    <- Listagem WMI e refresh pontual por DeviceID
+│   │   │   ├── MsCatalogService.cs    <- Scraping, fila anti-bloqueio, cache e resolução de .cab
 │   │   │   └── DriverInstallerService.cs <- Download, expand.exe, pnputil.exe e logging
+│   │   ├── Services/Http/             <- Camada de transporte (HttpClient / HttpWebRequest / BouncyCastle)
+│   │   ├── Compat/                    <- Shims para CLR 2.0 (Task, Text, Progress, Stream)
 │   │   └── Helpers/
 │   │       ├── DevicePriorityHelper.cs<- Isenção de Kernel/HAL e ordenação prioritária
-│   │       ├── VersionComparer.cs     <- Algoritmo de SetupAPI (Data > Versão, Anti-Downgrade)
-│   │       ├── HardwareIdHelper.cs    <- Parser de HWID (VEN/DEV) e links do DriverPack
+│   │       ├── VersionComparer.cs     <- Data > Versão, anti-downgrade de SO
+│   │       ├── HardwareIdHelper.cs    <- Parser de HWID (VEN/DEV e SUBSYS) e DriverPack
 │   │       └── OSInfoHelper.cs        <- Detecção de versão e arquitetura do Windows
 │   │
-│   └── DriverUpdate.App/              <- Aplicação visual WPF (.NET 4.8)
-│       ├── App.xaml / App.xaml.cs     <- Ponto de entrada, logging centralizado e verificação admin
-│       ├── MainWindow.xaml / .cs      <- Interface estilo Gerenciador de Dispositivos
-│       ├── ViewModels/
-│       │   ├── MainViewModel.cs       <- Lógica de apresentação, comandos, paginação e cancelamento
-│       │   └── RelayCommand.cs        <- ICommand para WPF MVVM
-│       └── app.manifest               <- requestedExecutionLevel: requireAdministrator
+│   ├── DriverUpdate.App/              <- App moderno (WPF, net48)
+│   │   ├── App.xaml(.cs)              <- Entrada, logging centralizado, verificação de admin
+│   │   ├── Views/MainWindow.xaml(.cs) <- Grade agrupada, filtros, expanders e menu de contexto
+│   │   ├── ViewModels/                <- MainViewModel (comandos, lotes, instalação) e RelayCommand
+│   │   ├── Converters/                <- StatusColorConverter, BooleanToVisibilityConverter
+│   │   └── app.manifest               <- requireAdministrator
+│   │
+│   └── DriverUpdate.App.Net35/        <- App legacy (WPF 3.0, net35)
 │
 └── tests/
-    └── DriverUpdate.Core.Tests/       <- Testes unitários MSTest (15/15 aprovados)
+    └── DriverUpdate.Core.Tests/       <- MSTest (16/16 aprovados)
         └── CoreTests.cs
 ```
 
@@ -76,9 +102,7 @@ DriverUpdate/
 
 ## 🛠️ Como Compilar
 
-Este projeto tem **duas edições** e **duas arquiteturas**. O app principal (`net48`) compila com `dotnet`;
-a edição `legacy` (`net35` + WPF 3.0) exige o MSBuild do Visual Studio, porque o SDK não traz os
-*targets* nem os *reference assemblies* do WPF 3.x.
+O app principal (`net48`) compila com `dotnet`; a edição `legacy` (`net35` + WPF 3.0) exige o MSBuild do Visual Studio, porque o SDK não traz os *targets* nem os *reference assemblies* do WPF 3.x.
 
 ### Testes e edição moderna (`net48`)
 
@@ -114,6 +138,7 @@ dotnet build src\DriverUpdate.Core\DriverUpdate.Core.csproj -c Release -f net35
 | `MC1000: ISealable` | pacote NuGet de *reference assemblies* `net35` no WPF | use os refs v3.0 do VS |
 | `CS1660` | `LangVersion` < 10.0 | eleve para `10.0` no projeto `net35` |
 | `CS8012` | refs v3.0 são todas `I386` | `<NoWarn>$(NoWarn);8012</NoWarn>` |
+| `MSB3027` / `MSB3021` | `DriverUpdate.exe` aberto durante o build | feche o app antes de compilar |
 
 ### Layout publicado
 
@@ -127,5 +152,13 @@ DriverUpdate\
   modern\x86\   modern\x64\   -> .NET 4.8 presente (HttpClient + Schannel)
 ```
 
-Os binários também ficam em `src\DriverUpdate.App\bin\Release\net48\` (moderno) e
-em `src\DriverUpdate.App.Net35\bin\Release\<Platform>\` (legacy).
+Binários de desenvolvimento também ficam em `src\DriverUpdate.App\bin\Release\net48\` (moderno) e em `src\DriverUpdate.App.Net35\bin\Release\<Platform>\` (legacy).
+
+---
+
+## 🔎 Observações de uso
+
+- Execute **como Administrador** (o manifesto já solicita elevação) — sem isso o `pnputil.exe` falha com *Acesso negado*.
+- A checagem em lote é deliberadamente lenta (10 itens + 20s de pausa) para não ser bloqueada pelo WAF da Microsoft.
+- Drivers marcados como `✔ Nativo do Sistema (Kernel)` não possuem pacotes avulsos no Catálogo; use o filtro **Ocultar Nativos** para limpar a visão.
+- Um pacote pode ser adicionado ao Driver Store sem ser aplicado ao dispositivo (SUBSYS incompatível); nesse caso o app mantém a versão real e informa o motivo.
