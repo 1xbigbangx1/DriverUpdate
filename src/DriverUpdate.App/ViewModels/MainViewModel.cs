@@ -881,7 +881,7 @@ namespace DriverUpdate.App.ViewModels
             }
         }
 
-        private async Task<(bool Applied, bool RebootRequired, string Message)> InstallSingleDriverCoreAsync(InstalledDriver driver, int batchIndex, int batchTotal)
+        private async Task<InstallOutcome> InstallSingleDriverCoreAsync(InstalledDriver driver, int batchIndex, int batchTotal)
         {
             var update = driver.AvailableUpdate;
             string prefix = batchTotal > 1 ? $"[{batchIndex + 1}/{batchTotal}] " : "";
@@ -913,7 +913,7 @@ namespace DriverUpdate.App.ViewModels
                     App.Log($"[ERRO] {msg} (UpdateId: {update.UpdateId})");
                     driver.Status = DriverStatus.Error;
                     driver.StatusMessage = msg;
-                    return (false, false, msg);
+                    return InstallOutcome.Fail(msg);
                 }
 
                 App.Log($"URL de download oficial: {downloadUrl}");
@@ -951,7 +951,7 @@ namespace DriverUpdate.App.ViewModels
                     App.Log($"[FALHA] Erro do pnputil:\r\n{result.Message}");
                     driver.Status = DriverStatus.Error;
                     driver.StatusMessage = "Falha na execução do pnputil.exe";
-                    return (false, false, result.Message);
+                    return InstallOutcome.Fail(result.Message);
                 }
 
                 // Re-consulta a versão REAL instalada no Windows via WMI (fonte da verdade!)
@@ -968,7 +968,7 @@ namespace DriverUpdate.App.ViewModels
                     App.Log($"[AVISO] {driver.DeviceName}: {warnMsg} Versão WMI permaneceu {driver.DriverVersion}.");
                     driver.Status = DriverStatus.Error;
                     driver.StatusMessage = warnMsg;
-                    return (false, false, warnMsg);
+                    return InstallOutcome.Fail(warnMsg);
                 }
 
                 // A atualização foi de fato aplicada (ou aguarda reboot): re-checa apenas este item!
@@ -984,14 +984,14 @@ namespace DriverUpdate.App.ViewModels
                 }
                 driver.IsSelected = false;
 
-                return (true, result.RebootRequired, null);
+                return InstallOutcome.Ok(result.RebootRequired);
             }
             catch (Exception ex)
             {
                 App.Log($"[EXCEÇÃO] Erro ao atualizar {driver.DeviceName}: {ex.Message}\r\n{ex.StackTrace}");
                 driver.Status = DriverStatus.Error;
                 driver.StatusMessage = ex.Message;
-                return (false, false, ex.Message);
+                return InstallOutcome.Fail(ex.Message);
             }
             finally
             {
@@ -1000,6 +1000,27 @@ namespace DriverUpdate.App.ViewModels
                 driver.InstallProgress = 0;
                 driver.InstallPhaseText = "";
                 IsProgressIndeterminate = false;
+            }
+        }
+
+        /// <summary>
+        /// Resultado de uma tentativa de instalacao. Classe explicita em vez de ValueTuple
+        /// porque System.ValueTuple nao existe no alvo net35 (CLR 2.0 / WPF 3.0).
+        /// </summary>
+        private sealed class InstallOutcome
+        {
+            public bool Applied { get; private set; }
+            public bool RebootRequired { get; private set; }
+            public string Message { get; private set; }
+
+            public static InstallOutcome Ok(bool rebootRequired)
+            {
+                return new InstallOutcome { Applied = true, RebootRequired = rebootRequired };
+            }
+
+            public static InstallOutcome Fail(string message)
+            {
+                return new InstallOutcome { Applied = false, Message = message };
             }
         }
 

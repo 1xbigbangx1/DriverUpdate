@@ -10,7 +10,9 @@ namespace DriverUpdate.App.Views
 {
     public partial class MainWindow : Window
     {
+#if !NET35
         private bool _isSyncingExpanders;
+#endif
 
         public MainWindow()
         {
@@ -18,11 +20,15 @@ namespace DriverUpdate.App.Views
             InitializeComponent();
             App.Log("MainWindow InitializeComponent concluído.");
 
+#if !NET35
+            // A sincronizacao de Expanders e o menu de contexto dependem do DataGrid,
+            // que nao existe no WPF 3.5 (alvo net35 usa ListView). Ver MainWindow.Net35.xaml.
             if (DataContext is MainViewModel vm)
             {
                 vm.CategoryExpansionChanged += OnCategoryExpansionChanged;
                 vm.AllCategoriesExpansionChanged += OnAllCategoriesExpansionChanged;
             }
+#endif
 
             Loaded += async (s, e) =>
             {
@@ -36,6 +42,7 @@ namespace DriverUpdate.App.Views
             };
         }
 
+#if !NET35
         private void OnCategoryExpansionChanged(string categoryName, bool isExpanded)
         {
             _isSyncingExpanders = true;
@@ -116,6 +123,7 @@ namespace DriverUpdate.App.Views
                 row.Focus();
             }
         }
+#endif
 
         private static IEnumerable<T> FindVisualChildren<T>(DependencyObject parent) where T : DependencyObject
         {
