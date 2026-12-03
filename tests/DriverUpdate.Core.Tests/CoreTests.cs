@@ -149,18 +149,35 @@ namespace DriverUpdate.Core.Tests
         }
 
         [TestMethod]
-        public async Task MsCatalogService_ShouldExtractVersionFromTitleWhenVersionIsNA()
+        public void MsCatalogService_ShouldExtractVersionFromTitleWhenVersionIsNA()
         {
-            var service = new MsCatalogService();
-            string hwid = @"PCI\VEN_1022&DEV_790E";
+            // Fixture com o mesmo formato da tabela do Catalogo: a coluna Versao vem
+            // como "n/a" e a versao real esta no titulo entre parenteses.
+            const string html = @"
+<table id=""ctl00_catalogBody_updateMatches"">
+  <tr id=""ctl00_catalogBody_updateMatches_headerRow"">
+    <td>#</td><td>Titulo</td><td>Produtos</td><td>Classificacao</td>
+    <td>Ultima atualizacao</td><td>Versao</td><td>Tamanho</td>
+  </tr>
+  <tr>
+    <td>1</td>
+    <td><a id=""a7328891-3156-4026-8691-70b6008ffb25_link"" href=""#"">AMD - System - AMD LPC Filter Driver (1.0.0.18)</a></td>
+    <td>Windows 7 and Later, Windows 8, Windows 8.1, Windows 10, Windows 10 and Later, Windows 11, x86, x64</td>
+    <td>Drivers (System)</td>
+    <td>11/3/2020</td>
+    <td>n/a</td>
+    <td>1.2 MB</td>
+  </tr>
+</table>";
 
-            var queryResult = await service.SearchDriversAsync(hwid);
+            var results = MsCatalogService.ParseCatalogHtml(html);
 
-            Assert.IsTrue(queryResult.Success, "A consulta ao Catálogo deve ter sucesso: " + queryResult.ErrorMessage);
-            Assert.IsTrue(queryResult.Results.Count > 0, "Deveria encontrar o driver AMD");
-            Assert.AreNotEqual("n/a", queryResult.Results[0].Version, "A versão não deve ser 'n/a', deve ser extraída do título");
-            Assert.AreEqual("1.0.0.18", queryResult.Results[0].Version);
-            Assert.IsNotNull(queryResult.Results[0].Date, "A data deve ter sido parseada com sucesso");
+            Assert.AreEqual(1, results.Count, "Deveria encontrar exatamente um resultado");
+            Assert.AreNotEqual("n/a", results[0].Version, "A versão não deve ser 'n/a', deve ser extraída do título");
+            Assert.AreEqual("1.0.0.18", results[0].Version);
+            Assert.IsNotNull(results[0].Date, "A data deve ter sido parseada com sucesso");
+            Assert.AreEqual(new DateTime(2020, 11, 3), results[0].Date.Value.Date);
+            Assert.AreEqual("a7328891-3156-4026-8691-70b6008ffb25", results[0].UpdateId);
         }
 
         [TestMethod]

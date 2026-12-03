@@ -189,7 +189,10 @@ namespace DriverUpdate.Core.Services
             }
         }
 
-        private List<CatalogDriverUpdate> ParseCatalogHtml(string html)
+        /// <summary>
+        /// Converte o HTML de resultados do Catalogo em objetos. Puro (sem I/O) para ser testavel.
+        /// </summary>
+        public static List<CatalogDriverUpdate> ParseCatalogHtml(string html)
         {
             var results = new List<CatalogDriverUpdate>();
             var doc = new HtmlDocument();
