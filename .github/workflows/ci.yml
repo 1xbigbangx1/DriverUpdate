@@ -35,8 +35,8 @@ jobs:
         shell: pwsh
         run: dotnet restore DriverUpdate.slnf
 
-      # Roda com log em arquivo e, em caso de falha, publica as ultimas linhas
-      # como anotacao do check run (visivel via API publica, sem token).
+      # Roda com log em arquivo e, em caso de falha, publica apenas as linhas
+      # relevantes como anotacao do check run (a API publica expoe no maximo 10).
       - name: Testar
         shell: pwsh
         run: |
@@ -46,10 +46,18 @@ jobs:
           $code = $LASTEXITCODE
 
           if ($code -ne 0) {
-            Write-Host "::group::Falha no dotnet test (exit $code)"
-            $tail = Get-Content $log -Tail 40
-            foreach ($line in $tail) {
-              Write-Host $line
+            Write-Host "::group::Diagnostico do dotnet test (exit $code)"
+            Get-Content $log -Tail 60 | Write-Host
+
+            $interesting = Get-Content $log | Where-Object {
+              $_ -match '^\s*(Failed|Falhou|Com falha|Passed!|Failed!|Aprovado!)' -or
+              $_ -match 'error [A-Z]+\d+' -or
+              $_ -match 'Total tests|Total de testes|Test Run Failed|Falha na execu'
+            } | Select-Object -Last 10
+
+            if (-not $interesting) { $interesting = Get-Content $log -Tail 10 }
+
+            foreach ($line in $interesting) {
               $clean = ($line -replace '%', '%25') -replace "`r", '' -replace "`n", '%0A'
               if ($clean.Trim().Length -gt 0) { Write-Host "::error::$clean" }
             }
