@@ -13,6 +13,8 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  # Mensagens em ingles: o log do runner e consumido por ferramentas.
+  DOTNET_CLI_UI_LANGUAGE: en
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -27,13 +29,42 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Restaurar
+        shell: pwsh
         run: dotnet restore DriverUpdate.slnf
 
+      # Roda com log em arquivo e, em caso de falha, publica as ultimas linhas
+      # como anotacao do check run (visivel via API publica, sem token).
       - name: Testar
-        run: dotnet test DriverUpdate.slnf -c Release --no-restore --logger "console;verbosity=normal"
+        shell: pwsh
+        run: |
+          $log = "test.log"
+          dotnet test DriverUpdate.slnf -c Release --no-restore `
+              --logger "console;verbosity=normal" *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+
+          if ($code -ne 0) {
+            Write-Host "::group::Falha no dotnet test (exit $code)"
+            $tail = Get-Content $log -Tail 40
+            foreach ($line in $tail) {
+              Write-Host $line
+              $clean = ($line -replace '%', '%25') -replace "`r", '' -replace "`n", '%0A'
+              if ($clean.Trim().Length -gt 0) { Write-Host "::error::$clean" }
+            }
+            Write-Host "::endgroup::"
+            exit $code
+          }
+
+      - name: Publicar log de testes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: test.log
+          if-no-files-found: ignore
+          retention-days: 5
 
   # ---------------------------------------------------------------------------
   # Build da edicao moderna (net48) nas duas arquiteturas.
@@ -53,7 +84,7 @@ jobs:
 
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x'
+          dotnet-version: '10.0.x'
 
       - name: Build
         shell: pwsh
