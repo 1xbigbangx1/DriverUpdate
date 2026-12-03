@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Falha de segurança
+    url: https://github.com/1xbigbangx1/DriverUpdate/security/advisories/new
+    about: Não abra issue pública para vulnerabilidades. Use Security Advisories.
+  - name: Dúvidas e uso geral
+    url: https://github.com/1xbigbangx1/DriverUpdate/blob/master/CONTRIBUTING.md
+    about: Leia o guia de contribuição antes de abrir uma issue.

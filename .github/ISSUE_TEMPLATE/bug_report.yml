@@ -1,0 +1,96 @@
+name: Relatar bug
+description: Informe um comportamento inesperado do Driver Update Tool
+title: "[Bug]: "
+labels: [ "bug" ]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por reportar! Preencha os campos abaixo com o máximo de detalhe.
+
+        > [!WARNING]
+        > **Remova dados pessoais antes de anexar o `app.log`.**
+        > O log contém Hardware IDs, nomes de dispositivos e caminhos do seu
+        > computador. Apague o que não quiser tornar público.
+
+  - type: input
+    id: versao
+    attributes:
+      label: Versão do app
+      description: Aparece no título da janela ou no nome do ZIP baixado.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edicao
+    attributes:
+      label: Edição
+      options:
+        - modern (net48)
+        - legacy (net35)
+        - Não sei
+    validations:
+      required: true
+
+  - type: input
+    id: windows
+    attributes:
+      label: Versão do Windows e arquitetura
+      placeholder: "Windows 10 22H2 x64 / Windows 7 SP1 x86"
+    validations:
+      required: true
+
+  - type: textarea
+    id: passos
+    attributes:
+      label: Passos para reproduzir
+      placeholder: |
+        1. Abrir o app como Administrador
+        2. Clicar em "2. Verificar Atualizações no Catálogo"
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: esperado
+    attributes:
+      label: Comportamento esperado
+    validations:
+      required: true
+
+  - type: textarea
+    id: obtido
+    attributes:
+      label: Comportamento observado
+      description: Se houver mensagem de erro, cole o texto completo.
+    validations:
+      required: true
+
+  - type: input
+    id: hwid
+    attributes:
+      label: Hardware ID do dispositivo afetado
+      description: Copie pela opção "Copiar Hardware ID" do menu de contexto.
+      placeholder: "PCI\\VEN_10EC&DEV_8168&SUBSYS_86771043"
+    validations:
+      required: false
+
+  - type: textarea
+    id: log
+    attributes:
+      label: Trecho relevante do app.log
+      description: O arquivo fica na mesma pasta do executável. Cole apenas as linhas relacionadas.
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: confirmacoes
+    attributes:
+      label: Confirmações
+      options:
+        - label: Executei o app como Administrador
+          required: true
+        - label: Removi dados pessoais do log antes de anexar
+          required: true

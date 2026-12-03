@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Gate de regressao. Usa o .slnf porque o build da solucao completa falha
+  # com MSB3644 (reference assemblies do .NET 3.5 ausentes no SDK).
+  # ---------------------------------------------------------------------------
+  test:
+    name: Testes
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restaurar
+        run: dotnet restore DriverUpdate.slnf
+
+      - name: Testar
+        run: dotnet test DriverUpdate.slnf -c Release --no-restore --logger "console;verbosity=normal"
+
+  # ---------------------------------------------------------------------------
+  # Build da edicao moderna (net48) nas duas arquiteturas.
+  # A edicao legacy (net35 + WPF 3.0) depende do MSBuild do Visual Studio e e
+  # validada no workflow de Release, disparado por tag.
+  # ---------------------------------------------------------------------------
+  build-modern:
+    name: Build modern (${{ matrix.arch }})
+    needs: test
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [ x86, x64 ]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Build
+        shell: pwsh
+        run: |
+          dotnet build src/DriverUpdate.App/DriverUpdate.App.csproj `
+              -c Release --nologo `
+              -p:PlatformTarget=${{ matrix.arch }}
+          if ($LASTEXITCODE -ne 0) { throw "Build falhou (modern/${{ matrix.arch }})." }
